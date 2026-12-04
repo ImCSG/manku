@@ -2,6 +2,23 @@ import 'dart:typed_data';
 
 import 'image_disk_cache.dart';
 
+/// 线路测速结果。
+class LineSpeed {
+  final int lineId;
+  final String name;
+  final int ms;
+  final bool alive;
+
+  const LineSpeed({
+    required this.lineId,
+    required this.name,
+    required this.ms,
+    required this.alive,
+  });
+
+  String get label => alive ? '${ms}ms' : '超时';
+}
+
 import 'package:http/http.dart' as http;
 import 'package:mhk_source/mhk_source.dart';
 
@@ -24,6 +41,20 @@ class ComicRepository {
   }
 
   List<SourceLine>? _lines;
+
+  int _preferredLineId = 0;
+  List<LineSpeed> _lineSpeeds = const [];
+
+  /// 最近一次测速结果（可在设置页展示）。
+  List<LineSpeed> get lineSpeeds => _lineSpeeds;
+
+  /// 测速选出的最快线路；0 表示尚未测出。
+  int get preferredLineId => _preferredLineId;
+
+  DateTime? _lastSpeedTestAt;
+  Duration _speedTestTtl = const Duration(seconds: 60);
+
+  static String _base(String url) => url.replaceAll(RegExp(r'/$'), '');
 
   static const _fallbackLines = [
     SourceLine(id: 3, name: '备用1', url: 'https://us2.manhuaku.com.cn', isDefault: true),
@@ -112,6 +143,79 @@ class ComicRepository {
     await Future.wait(List.generate(workers, (_) => worker()));
   }
 
+  /// 每次访问章节前调用：距上次测速超过 [ttl]（或被强制）才真正测，
+  /// 否则直接复用 60 秒内的结果，避免每张图都测一遍。
+  Future<List<LineSpeed>> maybeSpeedTest({
+    List<String> probeUrls = const [],
+    bool force = false,
+    Duration? ttl,
+  }) {
+    final interval = ttl ?? _speedTestTtl;
+    final last = _lastSpeedTestAt;
+    if (!force && last != null && DateTime.now().difference(last) < interval) {
+      return Future.value(_lineSpeeds);
+    }
+    return speedTest(probeUrls: probeUrls);
+  }
+
+  /// 并发测速：每条线路用同一张真实图片（没有就给个路径）各拉一次，
+  /// 记录首包耗时；5xx/超时视为不可用。结果按「可用优先、延迟升序」排序，
+  /// 并自动记住最快线路供后续下载使用。
+  Future<List<LineSpeed>> speedTest({
+    List<String> probeUrls = const [],
+    Duration timeout = const Duration(seconds: 4),
+  }) async {
+    final ls = await lines();
+    if (ls.isEmpty) return const [];
+    final paths = probeUrls
+        .map((u) => Uri.parse(u).path)
+        .where((p) => p.isNotEmpty)
+        .take(1)
+        .toList();
+    final probes = paths.isEmpty ? const ['/'] : paths;
+
+    final results = await Future.wait(ls.map((line) async {
+      var best = -1;
+      var alive = false;
+      for (final path in probes) {
+        final sw = Stopwatch()..start();
+        try {
+          final r = await _client
+              .get(Uri.parse('${_base(line.url)}$path'), headers: {
+            'User-Agent':
+                'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36',
+            'Referer': 'https://www.manhuaku.com.cn/',
+          }).timeout(timeout);
+          sw.stop();
+          if (r.statusCode < 500 && r.bodyBytes.isNotEmpty) {
+            alive = true;
+            if (best < 0 || sw.elapsedMilliseconds < best) {
+              best = sw.elapsedMilliseconds;
+            }
+          }
+        } catch (_) {
+          sw.stop();
+        }
+      }
+      return LineSpeed(
+        lineId: line.id,
+        name: line.name,
+        ms: best < 0 ? 9999 : best,
+        alive: alive,
+      );
+    }));
+
+    results.sort((a, b) {
+      if (a.alive != b.alive) return a.alive ? -1 : 1;
+      return a.ms.compareTo(b.ms);
+    });
+    _lineSpeeds = List.unmodifiable(results);
+    _lastSpeedTestAt = DateTime.now();
+    final fastest = results.where((r) => r.alive);
+    _preferredLineId = fastest.isEmpty ? 0 : fastest.first.lineId;
+    return _lineSpeeds;
+  }
+
   Future<List<ComicSummary>> search(String keyword, {int page = 1}) =>
       api.search(keyword, page: page);
 
@@ -129,6 +233,11 @@ class ComicRepository {
         if (l.id == lineId) pick = l;
       }
     }
+    if (lineId == 0 && _preferredLineId != 0) {
+      for (final l in ls) {
+        if (l.id == _preferredLineId) pick = l;
+      }
+    }
     pick ??= ls.firstWhere((l) => l.isDefault, orElse: () => ls.first);
     return _swapHost(url, pick.url);
   }
@@ -137,10 +246,15 @@ class ComicRepository {
   Future<Uint8List> fetchImage(String url, {int lineId = 0}) async {
     final ls = await lines();
     final ordered = <SourceLine>[];
-    for (final l in ls) {
-      if (l.id == lineId) ordered.add(l);
+    if (lineId == 0 && _preferredLineId != 0) {
+      for (final l in ls) {
+        if (l.id == _preferredLineId) ordered.add(l);
+      }
     }
-    ordered.addAll(ls.where((l) => l.id != lineId));
+    for (final l in ls) {
+      if (l.id == lineId && !ordered.contains(l)) ordered.add(l);
+    }
+    ordered.addAll(ls.where((l) => !ordered.contains(l)));
     final path = Uri.parse(url).path;
     Object? last;
     for (final l in ordered) {
@@ -159,6 +273,7 @@ class ComicRepository {
         last = e;
       }
     }
+    _lastSpeedTestAt = null; // 全部线路都失败，下次访问重新测速
     throw ManhuakuException('图片下载失败: $last');
   }
 

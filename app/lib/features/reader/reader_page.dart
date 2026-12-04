@@ -121,6 +121,12 @@ class _ReaderPageState extends State<ReaderPage> {
     final chapter = widget.chapters[_chapterIndex];
     try {
       final pages = await widget.repository.pages(widget.comicId, chapter.id);
+      // 每次开始读一章：自动测速（60 秒内复用上次结果），选最快线路。
+      if (_lineId == 0 && pages.images.isNotEmpty) {
+        await widget.repository.maybeSpeedTest(
+          probeUrls: pages.images.take(1).toList(),
+        );
+      }
       final urls = <String>[];
       for (final raw in pages.images) {
         urls.add(

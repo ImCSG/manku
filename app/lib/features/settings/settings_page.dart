@@ -12,7 +12,7 @@ class SettingsPage extends StatefulWidget {
 
   final ComicRepository repository;
 
-  static const String appVersion = '0.1.0';
+  static const String appVersion = '0.5.0';
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -20,6 +20,25 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   late Future<List<SourceLine>> _linesFuture;
+  List<LineSpeed> _speeds = const [];
+  bool _testing = false;
+
+  Future<void> _runSpeedTest() async {
+    setState(() => _testing = true);
+    try {
+      final speeds = await widget.repository.speedTest();
+      if (!mounted) return;
+      setState(() {
+        _speeds = speeds;
+        _testing = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _testing = false);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('测速失败，请检查网络')));
+    }
+  }
 
   @override
   void initState() {
@@ -128,8 +147,8 @@ class _SettingsPageState extends State<SettingsPage> {
               return Column(
                 children: [
                   _LineTile(
-                    title: '自动（默认线路）',
-                    subtitle: '由源站决定，通常最稳',
+                    title: '自动（测速选最快）',
+                    subtitle: '每次打开章节自动测速，选延迟最低的线路',
                     selected: settings.lineId == 0,
                     onTap: () => _selectLine(0, '自动'),
                   ),
@@ -144,6 +163,45 @@ class _SettingsPageState extends State<SettingsPage> {
               );
             },
           ),
+          ListTile(
+            leading: const Icon(Icons.speed),
+            title: const Text('线路测速'),
+            subtitle: const Text('立即测量 4 条线路，选中延迟最低的一条'),
+            trailing: _testing
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : TextButton(
+                    onPressed: _runSpeedTest,
+                    child: const Text('开始'),
+                  ),
+          ),
+          if (_speeds.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final speed in _speeds)
+                    Chip(
+                      avatar: Icon(
+                        speed.alive ? Icons.bolt : Icons.error_outline,
+                        size: 16,
+                        color: speed.alive ? scheme.primary : scheme.error,
+                      ),
+                      label: Text('${speed.name} ${speed.label}'),
+                      backgroundColor: speed.lineId ==
+                                  widget.repository.preferredLineId &&
+                              speed.alive
+                          ? scheme.primaryContainer
+                          : null,
+                    ),
+                ],
+              ),
+            ),
           const Divider(),
           const _SectionHeader('阅读'),
           ListTile(
