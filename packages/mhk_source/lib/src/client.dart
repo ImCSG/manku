@@ -578,7 +578,15 @@ class ManhuakuClient implements ManhuakuApi, ManhuakuExtras {
         final img = anchor.querySelector('img[src]');
         if (img != null) cover = img.attributes['src']?.trim() ?? '';
         if (cover.isEmpty) {
-          final card = anchor.closest('article');
+          Element? card;
+          Node? node = anchor.parent;
+          while (node != null) {
+            if (node is Element && node.localName == 'article') {
+              card = node;
+              break;
+            }
+            node = node.parent;
+          }
           if (card != null) {
             cover = card.querySelector('img[src]')?.attributes['src']?.trim() ?? '';
           }
