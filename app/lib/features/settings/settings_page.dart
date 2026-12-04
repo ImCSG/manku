@@ -35,7 +35,10 @@ class _SettingsPageState extends State<SettingsPage> {
 
   void _selectLine(int lineId, String name) {
     final app = context.read<AppState>();
-    app.updateSettings(AppSettings(lineId: lineId));
+    app.updateSettings(AppSettings(
+      lineId: lineId,
+      readingMode: app.settings.readingMode,
+    ));
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text('图源线路已切换为：$name')));
