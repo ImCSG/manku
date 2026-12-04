@@ -564,6 +564,32 @@ class ManhuakuClient implements ManhuakuApi, ManhuakuExtras {
         if (item == null || !seen.add(item.id)) continue;
         items.add(item);
       }
+      // 题材/专题卡里一卡挂着多个作品链接（.home-category-examples 等），
+      // 卡片选择器每卡只取第一个，这里补齐剩余作品，保证区块完整。
+      for (final anchor in section.querySelectorAll('a[href]')) {
+        if (_insideInactiveTab(anchor)) continue;
+        final id = _comicId(anchor.attributes['href']);
+        if (id == null || !seen.add(id)) continue;
+        final title = _cleanText(
+          anchor.attributes['data-title'] ?? anchor.text,
+        );
+        if (title.isEmpty) continue;
+        String cover = '';
+        final img = anchor.querySelector('img[src]');
+        if (img != null) cover = img.attributes['src']?.trim() ?? '';
+        if (cover.isEmpty) {
+          final card = anchor.closest('article');
+          if (card != null) {
+            cover = card.querySelector('img[src]')?.attributes['src']?.trim() ?? '';
+          }
+        }
+        items.add(ComicSummary(
+          id: id,
+          title: title,
+          cover: cover,
+          latest: _cleanText(anchor.attributes['data-latest']),
+        ));
+      }
       if (items.isEmpty) continue;
       sections.add(HomeSection(
         title: title,
