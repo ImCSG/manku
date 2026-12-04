@@ -1,5 +1,8 @@
 import 'dart:typed_data';
 
+import 'package:http/http.dart' as http;
+import 'package:mhk_source/mhk_source.dart';
+
 import 'image_disk_cache.dart';
 
 /// 线路测速结果。
@@ -19,8 +22,6 @@ class LineSpeed {
   String get label => alive ? '${ms}ms' : '超时';
 }
 
-import 'package:http/http.dart' as http;
-import 'package:mhk_source/mhk_source.dart';
 
 /// 把纯 Dart 源包包装成 App 层仓库：线路选择、图片下载（线路轮换）。
 class ComicRepository {
