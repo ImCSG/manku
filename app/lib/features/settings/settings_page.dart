@@ -13,7 +13,7 @@ class SettingsPage extends StatefulWidget {
 
   final ComicRepository repository;
 
-  static const String appVersion = '0.7.1';
+  static const String appVersion = '0.7.2';
 
 
   @override

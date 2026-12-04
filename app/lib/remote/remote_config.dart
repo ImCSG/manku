@@ -39,6 +39,7 @@ class RemoteConfig {
     this.apkUrl = '',
     this.changelog = '',
     this.announcement,
+    this.revision = 0,
   });
 
   final bool enabled;
@@ -50,6 +51,9 @@ class RemoteConfig {
   final String changelog;
   final RemoteAnnouncement? announcement;
 
+  /// 每次改配置自增；多源结果按它取最新，避免 CDN 旧缓存生效。
+  final int revision;
+
   static RemoteConfig fromJson(Map<String, dynamic> json) {
     return RemoteConfig(
       enabled: json['enabled'] != false,
@@ -60,6 +64,7 @@ class RemoteConfig {
       apkUrl: (json['apkUrl'] ?? '').toString().trim(),
       changelog: (json['changelog'] ?? '').toString().trim(),
       announcement: RemoteAnnouncement.fromJson(json['announcement']),
+      revision: (json['revision'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -71,6 +76,7 @@ class RemoteConfig {
         'forceUpdate': forceUpdate,
         'apkUrl': apkUrl,
         'changelog': changelog,
+        'revision': revision,
         if (announcement != null)
           'announcement': {
             'id': announcement!.id,
@@ -117,7 +123,6 @@ class RemoteConfigService {
   static const List<String> endpoints = [
     'https://raw.githubusercontent.com/bilibilicsg/manku-config/main/config.json',
     'https://fastly.jsdelivr.net/gh/bilibilicsg/manku-config@main/config.json',
-    'https://gcore.jsdelivr.net/gh/bilibilicsg/manku-config@main/config.json',
     'https://gh-proxy.com/https://raw.githubusercontent.com/bilibilicsg/manku-config/main/config.json',
   ];
 
@@ -158,10 +163,12 @@ class RemoteConfigService {
     }
     if (found.isNotEmpty) {
       // 停服开关最优先：任一源说 disabled，就按停服处理（避免旧 CDN 缓存放行）。
-      final chosen = found.firstWhere(
-        (c) => !c.enabled,
-        orElse: () => found.first,
-      );
+      found.sort((a, b) {
+        final byRev = b.revision.compareTo(a.revision);
+        if (byRev != 0) return byRev;
+        return a.enabled ? 1 : -1; // 同版本时停服优先
+      });
+      final chosen = found.first;
       lastStatus = chosen.enabled ? '正常' : '已停服';
       await prefs.setString(_cacheKey, jsonEncode(chosen.toJson()));
       return chosen;
