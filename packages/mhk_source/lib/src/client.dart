@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:html/dom.dart' show Element, Node;
 import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
 
@@ -14,6 +15,43 @@ abstract interface class ManhuakuApi {
   Future<ChapterPages> pages(String comicId, String chapterId);
 
   Future<List<SourceLine>> sourceLines();
+}
+
+/// 站点扩展能力：分类筛选、排行榜、更新、首页分区、资讯、账号。
+///
+/// 单独成接口，避免给旧实现（测试里的 FakeApi）增加必实现方法。
+abstract interface class ManhuakuExtras {
+  /// GET /categories?category=&tag=&status=&page=
+  Future<List<ComicSummary>> categories(ComicFilter filter);
+
+  /// GET /rankings（榜单，取全部卡片）
+  Future<List<ComicSummary>> ranking();
+
+  /// GET /updates（最近更新）
+  Future<List<ComicSummary>> updates();
+
+  /// 首页分区（GET /，按 h2/区块标题 + 卡片）
+  Future<List<HomeSection>> homeSections();
+
+  /// GET /news 列表
+  Future<List<NewsItem>> newsList();
+
+  /// GET /news/<slug>
+  Future<NewsDetail> newsDetail(String slug);
+
+  /// GET /captcha → {id, text}
+  Future<Captcha> captcha();
+
+  /// POST /login（JSON: email/password/rememberMe/captchaId/captcha）
+  Future<LoginResult> login({
+    required String email,
+    required String password,
+    required String captchaId,
+    required String captcha,
+  });
+
+  /// 分类页的标签集合（解析 /categories 的 tag 链接）。
+  Future<List<CategoryTag>> categoryTags();
 }
 
 class ManhuakuException implements Exception {
@@ -40,7 +78,7 @@ class ManhuakuException implements Exception {
 /// - lines:  GET /api/source-lines/1
 ///
 /// HTML 解析全部抽成静态纯函数，便于用 fixture 单测。
-class ManhuakuClient implements ManhuakuApi {
+class ManhuakuClient implements ManhuakuApi, ManhuakuExtras {
   ManhuakuClient({
     String baseUrl = 'https://www.manhuaku.com.cn',
     http.Client? httpClient,
@@ -385,4 +423,415 @@ class ManhuakuClient implements ManhuakuApi {
 
   static String _cleanText(String? text) =>
       (text ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  // ---- ManhuakuExtras -----------------------------------------------------
+
+  @override
+  Future<List<ComicSummary>> categories(ComicFilter filter) async {
+    final query = filter.toQuery();
+    final uri = Uri.parse('$_baseUrl/categories')
+        .replace(queryParameters: query.isEmpty ? null : query);
+    return parseBookCards(await _getText(uri));
+  }
+
+  @override
+  Future<List<ComicSummary>> ranking() async =>
+      parseRanking(await _getText(Uri.parse('$_baseUrl/rankings')));
+
+  @override
+  Future<List<ComicSummary>> updates() async =>
+      parseBookCards(await _getText(Uri.parse('$_baseUrl/updates')));
+
+  @override
+  Future<List<HomeSection>> homeSections() async =>
+      parseHomeSections(await _getText(Uri.parse('$_baseUrl/')));
+
+  @override
+  Future<List<NewsItem>> newsList() async =>
+      parseNewsList(await _getText(Uri.parse('$_baseUrl/news')));
+
+  @override
+  Future<NewsDetail> newsDetail(String slug) async {
+    final uri = Uri.parse('$_baseUrl/news/$slug.html');
+    return parseNewsDetail(await _getText(uri), slug);
+  }
+
+  @override
+  Future<Captcha> captcha() async =>
+      parseCaptcha(await _getText(Uri.parse('$_baseUrl/captcha')));
+
+  @override
+  Future<LoginResult> login({
+    required String email,
+    required String password,
+    required String captchaId,
+    required String captcha,
+  }) async {
+    final uri = Uri.parse('$_baseUrl/login');
+    final payload = jsonEncode({
+      'email': email,
+      'password': password,
+      'rememberMe': true,
+      'captchaId': captchaId,
+      'captcha': captcha,
+    });
+    http.Response response;
+    try {
+      response = await _http
+          .post(uri, headers: _jsonHeaders, body: payload)
+          .timeout(requestTimeout);
+    } on Exception catch (error) {
+      throw ManhuakuException('登录请求失败: $error');
+    }
+    final bodyText = utf8.decode(response.bodyBytes, allowMalformed: true);
+    final cookies = parseSetCookieHeader(response.headers['set-cookie']);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw ManhuakuException(
+        _jsonMessage(bodyText) ?? 'HTTP ${response.statusCode}',
+        statusCode: response.statusCode,
+      );
+    }
+    return parseLoginResult(bodyText, cookies: cookies);
+  }
+
+  @override
+  Future<List<CategoryTag>> categoryTags() async =>
+      parseCategoryTags(await _getText(Uri.parse('$_baseUrl/categories')));
+
+  static Map<String, String> get _jsonHeaders => {
+        ..._headers,
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+      };
+
+  /// 分类/更新页与搜索页同构：都是 `a.book` 卡片。
+  static List<ComicSummary> parseBookCards(String htmlText) =>
+      parseSearchResults(htmlText);
+
+  /// 排行榜页：优先取 `a.book.rank-card` 网格，按 id 去重；
+  /// 若页面只有榜单行，则退化为解析 `a.rank-row` 等链接。
+  static List<ComicSummary> parseRanking(String htmlText) {
+    final cards = _dedupeCards(parseSearchResults(htmlText));
+    if (cards.isNotEmpty) return cards;
+
+    final doc = html_parser.parse(htmlText);
+    final fallback = <ComicSummary>[];
+    for (final anchor in doc.querySelectorAll('a[href]')) {
+      final id = _comicId(anchor.attributes['href']);
+      if (id == null) continue;
+      final title = _cleanText(
+        anchor.querySelector('strong')?.text ??
+            anchor.querySelector('h1')?.text ??
+            anchor.text,
+      );
+      if (title.isEmpty) continue;
+      final cover = _backgroundUrl(
+        anchor.querySelector('i[style]')?.attributes['style'] ?? '',
+      );
+      final latest =
+          _cleanText(anchor.querySelector('em')?.text ?? _latestOf(anchor));
+      fallback.add(ComicSummary(
+        id: id,
+        title: title,
+        cover: cover,
+        latest: latest,
+      ));
+    }
+    return _dedupeCards(fallback);
+  }
+
+  static const String _homeCardSelector = 'article.home-comic-card, '
+      'article.home-update-item, .home-mini-grid article, '
+      '.home-ranking-list li, article.home-category-card, '
+      'article.home-topic-card';
+
+  /// 首页分区：跳过导航/推荐图/指南/FAQ/资讯等没有漫画卡片的区块。
+  static List<HomeSection> parseHomeSections(String htmlText) {
+    final doc = html_parser.parse(htmlText);
+    final sections = <HomeSection>[];
+    for (final section in doc.querySelectorAll('section.home-section')) {
+      final heading = section.querySelector('.home-section-head h2') ??
+          section.querySelector('h2');
+      final title = _cleanText(heading?.text);
+      if (title.isEmpty) continue;
+      final subtitle =
+          _cleanText(section.querySelector('.home-section-head p')?.text);
+      final items = <ComicSummary>[];
+      final seen = <String>{};
+      for (final card in section.querySelectorAll(_homeCardSelector)) {
+        if (_insideInactiveTab(card)) continue;
+        final item = _parseHomeCard(card);
+        if (item == null || !seen.add(item.id)) continue;
+        items.add(item);
+      }
+      if (items.isEmpty) continue;
+      sections.add(HomeSection(
+        title: title,
+        subtitle: subtitle,
+        items: items,
+      ));
+    }
+    return sections;
+  }
+
+  static ComicSummary? _parseHomeCard(Element container) {
+    final anchors = <Element>[
+      if (container.localName == 'a') container,
+      ...container.querySelectorAll('a[href]'),
+    ];
+    Element? comicAnchor;
+    String? id;
+    for (final anchor in anchors) {
+      id = _comicId(anchor.attributes['href']);
+      if (id != null) {
+        comicAnchor = anchor;
+        break;
+      }
+    }
+    if (comicAnchor == null || id == null) return null;
+
+    final isSectionLink = container.classes.contains('home-category-card') ||
+        container.classes.contains('home-topic-card');
+    var title =
+        isSectionLink ? '' : _cleanText(container.querySelector('h3')?.text);
+    if (title.isEmpty) title = _cleanText(comicAnchor.text);
+
+    var cover =
+        container.querySelector('img[src]')?.attributes['src']?.trim() ?? '';
+    if (cover.isEmpty) {
+      for (final element in container.querySelectorAll('[style]')) {
+        cover = _backgroundUrl(element.attributes['style'] ?? '');
+        if (cover.isNotEmpty) break;
+      }
+    }
+    return ComicSummary(
+      id: id,
+      title: title,
+      cover: cover,
+      // 分类/专题卡片只展示代表作品，没有「最新章节」信息。
+      latest: isSectionLink ? '' : _latestOf(container),
+    );
+  }
+
+  static String _latestOf(Element container) {
+    final dataTitle =
+        _cleanText(container.querySelector('[data-title]')?.attributes['data-title']);
+    if (dataTitle.isNotEmpty) return dataTitle;
+    final chapter = _cleanText(container.querySelector('.home-update-chapter')?.text);
+    if (chapter.isNotEmpty) return chapter;
+    final score = _cleanText(container.querySelector('em')?.text);
+    if (score.isNotEmpty) return score;
+    for (final span in container.querySelectorAll('span')) {
+      if (span.classes.contains('home-mini-cover') ||
+          span.classes.contains('work')) {
+        continue;
+      }
+      final text = _cleanText(span.text);
+      if (text.isEmpty || RegExp(r'^\d+$').hasMatch(text)) continue;
+      return text;
+    }
+    return '';
+  }
+
+  static bool _insideInactiveTab(Element element) {
+    Node? node = element.parent;
+    while (node != null) {
+      if (node is Element && node.classes.contains('tab-panel')) {
+        return !node.classes.contains('active');
+      }
+      node = node.parent;
+    }
+    return false;
+  }
+
+  static List<NewsItem> parseNewsList(String htmlText) {
+    final doc = html_parser.parse(htmlText);
+    final items = <NewsItem>[];
+    for (final card in doc.querySelectorAll('article.article-card')) {
+      final anchor = card.querySelector('a.article-card-cover[href]') ??
+          card.querySelector('h2 a[href]') ??
+          card.querySelector('a[href]');
+      final slug = _newsSlug(anchor?.attributes['href']);
+      if (slug == null) continue;
+      items.add(NewsItem(
+        slug: slug,
+        title: _cleanText(card.querySelector('h2')?.text),
+        date: _cleanText(card.querySelector('time')?.text),
+        cover: card
+                .querySelector('.article-card-cover img')
+                ?.attributes['src']
+                ?.trim() ??
+            '',
+        summary: _cleanText(card.querySelector('.article-card-body p')?.text),
+      ));
+    }
+    return items;
+  }
+
+  static NewsDetail parseNewsDetail(String htmlText, String slug) {
+    final doc = html_parser.parse(htmlText);
+    var title = _cleanText(doc.querySelector('.article-detail-head h1')?.text);
+    if (title.isEmpty) {
+      final pageTitle = _cleanText(doc.querySelector('title')?.text);
+      title = pageTitle.split(' - ').first;
+    }
+    final time = doc.querySelector('.article-detail-head time') ??
+        doc.querySelector('time[datetime]');
+    var date = _cleanText(time?.text).replaceFirst(RegExp(r'^发布于\s*'), '');
+    if (date.isEmpty) {
+      date = (time?.attributes['datetime'] ?? '').split('T').first;
+    }
+
+    var cover =
+        doc.querySelector('.article-hero-image img')?.attributes['src']?.trim() ??
+            '';
+    if (cover.isEmpty) {
+      cover = doc
+              .querySelector('meta[property="og:image"]')
+              ?.attributes['content']
+              ?.trim() ??
+          '';
+    }
+
+    final paragraphs = <String>[];
+    for (final element
+        in doc.querySelectorAll('.article-body p, .article-body li')) {
+      final text = _cleanText(element.text);
+      if (text.isNotEmpty) paragraphs.add(text);
+    }
+
+    final images = <String>[];
+    for (final img in doc.querySelectorAll('.article-body img[src]')) {
+      final src = img.attributes['src']?.trim() ?? '';
+      if (src.isNotEmpty && !images.contains(src)) images.add(src);
+    }
+
+    return NewsDetail(
+      slug: slug,
+      title: title,
+      date: date,
+      cover: cover,
+      paragraphs: paragraphs,
+      images: images,
+    );
+  }
+
+  static List<CategoryTag> parseCategoryTags(String htmlText) {
+    final doc = html_parser.parse(htmlText);
+    final tags = <CategoryTag>[];
+    final seen = <int>{};
+    for (final anchor in doc.querySelectorAll('a[href]')) {
+      final id = _tagId(anchor.attributes['href']);
+      if (id == null || !seen.add(id)) continue;
+      final name = _cleanText(anchor.text);
+      if (name.isEmpty) continue;
+      tags.add(CategoryTag(id: id, name: name));
+    }
+    return tags;
+  }
+
+  static Captcha parseCaptcha(String jsonText) {
+    Object? decoded;
+    try {
+      decoded = jsonDecode(jsonText);
+    } on FormatException {
+      throw const ManhuakuException('验证码响应不是 JSON');
+    }
+    if (decoded is! Map) {
+      throw const ManhuakuException('验证码响应格式错误');
+    }
+    final id = '${decoded['id'] ?? ''}'.trim();
+    final text = '${decoded['text'] ?? ''}'.trim();
+    if (id.isEmpty || text.isEmpty) {
+      throw const ManhuakuException('验证码响应缺少 id/text');
+    }
+    return Captcha(id: id, text: text);
+  }
+
+  /// 响应 body 里的 Set-Cookie 合成 `k=v; k2=v2`，跳过属性项。
+  static String parseSetCookieHeader(String? header) {
+    if (header == null || header.trim().isEmpty) return '';
+    final pairs = <String>[];
+    final seen = <String>{};
+    const attributes = {
+      'expires',
+      'path',
+      'domain',
+      'max-age',
+      'samesite',
+      'secure',
+      'httponly',
+      'priority',
+      'version',
+      'comment',
+    };
+    final pattern = RegExp(r'(?:^|,)\s*([^=;,\s]+)=([^;]*)');
+    for (final match in pattern.allMatches(header)) {
+      final name = match.group(1)!.trim();
+      final value = match.group(2)!.trim();
+      if (name.isEmpty || attributes.contains(name.toLowerCase())) continue;
+      if (!seen.add(name)) continue;
+      pairs.add('$name=$value');
+    }
+    return pairs.join('; ');
+  }
+
+  static LoginResult parseLoginResult(String jsonText, {String cookies = ''}) {
+    Object? decoded;
+    try {
+      decoded = jsonDecode(jsonText);
+    } on FormatException {
+      throw const ManhuakuException('登录响应不是 JSON');
+    }
+    if (decoded is! Map) {
+      throw const ManhuakuException('登录响应格式错误');
+    }
+    final success = decoded['success'] == true;
+    var message = decoded['message'] is String
+        ? _cleanText(decoded['message'] as String)
+        : '';
+    final captchaRequired = decoded['captchaRequired'] == true;
+    if (message.isEmpty) {
+      if (captchaRequired) {
+        message = '需要验证码';
+      } else if (!success) {
+        message = '登录失败';
+      }
+    }
+    return LoginResult(success: success, message: message, cookies: cookies);
+  }
+
+  static String? _jsonMessage(String jsonText) {
+    try {
+      final decoded = jsonDecode(jsonText);
+      if (decoded is Map && decoded['message'] is String) {
+        final message = _cleanText(decoded['message'] as String);
+        if (message.isNotEmpty) return message;
+      }
+    } on FormatException {
+      return null;
+    }
+    return null;
+  }
+
+  static List<ComicSummary> _dedupeCards(Iterable<ComicSummary> cards) {
+    final result = <ComicSummary>[];
+    final seen = <String>{};
+    for (final card in cards) {
+      if (card.id.isEmpty || !seen.add(card.id)) continue;
+      result.add(card);
+    }
+    return result;
+  }
+
+  static String? _comicId(String? href) =>
+      RegExp(r'/comic/([^/?#]+)\.html').firstMatch(href ?? '')?.group(1);
+
+  static String? _newsSlug(String? href) =>
+      RegExp(r'/news/([^/?#]+)\.html').firstMatch(href ?? '')?.group(1);
+
+  static int? _tagId(String? href) {
+    final match = RegExp(r'[?&]tag=(\d+)').firstMatch(href ?? '');
+    return match == null ? null : int.tryParse(match.group(1)!);
+  }
 }

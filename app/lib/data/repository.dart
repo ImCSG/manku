@@ -1,16 +1,27 @@
 import 'dart:typed_data';
 
+import 'image_disk_cache.dart';
+
 import 'package:http/http.dart' as http;
 import 'package:mhk_source/mhk_source.dart';
 
 /// 把纯 Dart 源包包装成 App 层仓库：线路选择、图片下载（线路轮换）。
 class ComicRepository {
-  ComicRepository({ManhuakuApi? api, http.Client? client})
+  ComicRepository({ManhuakuApi? api, http.Client? client, ImageDiskCache? disk})
       : api = api ?? ManhuakuClient(),
-        _client = client ?? http.Client();
+        _client = client ?? http.Client(),
+        _disk = disk ?? ImageDiskCache();
 
   final ManhuakuApi api;
   final http.Client _client;
+  final ImageDiskCache _disk;
+
+  /// 站点扩展能力（分类/资讯/登录）。实现不完整时抛 StateError。
+  ManhuakuExtras get extras {
+    final a = api;
+    if (a is ManhuakuExtras) return a as ManhuakuExtras;
+    throw StateError('当前 ManhuakuApi 实现不支持 extras');
+  }
 
   List<SourceLine>? _lines;
 
@@ -50,7 +61,13 @@ class ComicRepository {
     if (hit != null) return Future.value(hit);
     final running = _inflight[key];
     if (running != null) return running;
-    final future = fetchImage(url, lineId: lineId).then((bytes) {
+    final future = _disk.read(url).then((cached) {
+      if (cached != null) return cached;
+      return fetchImage(url, lineId: lineId).then((bytes) {
+        _disk.write(url, bytes);
+        return bytes;
+      });
+    }).then((bytes) {
       _imageCache[key] = bytes;
       _cacheOrder.add(key);
       while (_cacheOrder.length > _cacheLimit) {

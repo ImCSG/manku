@@ -121,3 +121,123 @@ class SourceLine {
     this.isDefault = false,
   });
 }
+
+/// 分类/标签筛选项。
+class CategoryTag {
+  final int id;
+  final String name;
+
+  const CategoryTag({required this.id, required this.name});
+}
+
+/// 分类筛选条件。id 均为站点数字编号（category 1=日本 2=韩国 3=大陆；
+/// status 1=连载 2=完结；tag 见 /categories 页）。
+class ComicFilter {
+  final int? category;
+  final int? tag;
+  final int? status;
+  final int page;
+
+  const ComicFilter({this.category, this.tag, this.status, this.page = 1});
+
+  Map<String, String> toQuery() => {
+        if (category != null) 'category': '$category',
+        if (tag != null) 'tag': '$tag',
+        if (status != null) 'status': '$status',
+        if (page > 1) 'page': '$page',
+      };
+}
+
+/// 资讯列表条目。
+class NewsItem {
+  final String slug;
+  final String title;
+  final String date;
+  final String cover;
+  final String summary;
+
+  const NewsItem({
+    required this.slug,
+    required this.title,
+    this.date = '',
+    this.cover = '',
+    this.summary = '',
+  });
+}
+
+/// 资讯正文：段落 + 插图（按出现顺序分开存，够用且好渲染）。
+class NewsDetail {
+  final String slug;
+  final String title;
+  final String date;
+  final String cover;
+  final List<String> paragraphs;
+  final List<String> images;
+
+  const NewsDetail({
+    required this.slug,
+    required this.title,
+    this.date = '',
+    this.cover = '',
+    this.paragraphs = const [],
+    this.images = const [],
+  });
+}
+
+/// 站点首页分区（推荐/热门/最新等）。
+class HomeSection {
+  final String title;
+  final String subtitle;
+  final List<ComicSummary> items;
+
+  const HomeSection({
+    required this.title,
+    this.subtitle = '',
+    this.items = const [],
+  });
+}
+
+/// 登录验证码：text 是算术表达式（如 "14 - 13"），App 直接算答案。
+class Captcha {
+  final String id;
+  final String text;
+
+  const Captcha({required this.id, required this.text});
+
+  /// 解析并计算表达式答案；解析失败返回 null。
+  int? solve() {
+    final m = RegExp(r'^\s*(\d+)\s*([+\-×xX*÷/])\s*(\d+)\s*$').firstMatch(text);
+    if (m == null) return null;
+    final a = int.parse(m.group(1)!);
+    final b = int.parse(m.group(3)!);
+    final op = m.group(2)!;
+    switch (op) {
+      case '+':
+        return a + b;
+      case '-':
+        return a - b;
+      case '×':
+      case 'x':
+      case 'X':
+      case '*':
+        return a * b;
+      case '÷':
+      case '/':
+        return b == 0 ? null : a ~/ b;
+    }
+    return null;
+  }
+}
+
+/// 登录结果：cookies 是 "a=1; b=2" 的原始串，会话期间作为 Cookie 请求头带上。
+class LoginResult {
+  final bool success;
+  final String message;
+  final String cookies;
+
+  const LoginResult({
+    required this.success,
+    this.message = '',
+    this.cookies = '',
+  });
+}
