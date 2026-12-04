@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import 'data/repository.dart';
 import 'features/features.dart';
+import 'remote/remote_gate.dart';
 import 'state/app_state.dart';
 import 'state/auth_state.dart';
 import 'storage/library_store.dart';
@@ -31,7 +32,7 @@ class MankuApp extends StatelessWidget {
         theme: appTheme,
         darkTheme: darkAppTheme,
         themeMode: ThemeMode.system,
-        home: const _Bootstrap(),
+        home: const RemoteGate(child: _Bootstrap()),
       ),
     );
   }
