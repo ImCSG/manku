@@ -5,6 +5,7 @@ import 'package:mhk_source/mhk_source.dart';
 import 'package:provider/provider.dart';
 
 import '../../data/repository.dart';
+import '../../domain/library_models.dart';
 import '../../state/app_state.dart';
 import '../../widgets/error_view.dart';
 import '../../widgets/loading_view.dart';
@@ -43,6 +44,10 @@ class _ReaderPageState extends State<ReaderPage> {
   late int _chapterIndex;
   late int _page;
   late final PageController _pageController;
+  final ScrollController _scrollController = ScrollController();
+
+  /// 0 = 横向翻页；1 = 条漫（纵向连续滚动）。
+  int _readingMode = 0;
 
   List<String>? _urls;
   bool _loading = true;
@@ -77,6 +82,7 @@ class _ReaderPageState extends State<ReaderPage> {
     _started = true;
     _app = context.read<AppState>();
     _lineId = _app!.settings.lineId;
+    _readingMode = _app!.settings.readingMode == 1 ? 1 : 0;
     // 首屏：_loading 已在 initState 置 true，直接发请求。
     _fetch();
   }
@@ -85,6 +91,7 @@ class _ReaderPageState extends State<ReaderPage> {
   void dispose() {
     _recordHistory();
     _pageController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -190,6 +197,16 @@ class _ReaderPageState extends State<ReaderPage> {
 
   void _previousPage() {
     if (_loading || _urls == null) return;
+    if (_readingMode == 1) {
+      final step = MediaQuery.sizeOf(context).height * 0.85;
+      final target = (_scrollController.hasClients
+              ? _scrollController.offset - step
+              : 0.0)
+          .clamp(0.0, double.infinity);
+      _scrollController.animateTo(target,
+          duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+      return;
+    }
     if (_page > 0) {
       _pageController.previousPage(
         duration: const Duration(milliseconds: 220),
@@ -204,6 +221,18 @@ class _ReaderPageState extends State<ReaderPage> {
 
   void _nextPage() {
     if (_loading || _urls == null) return;
+    if (_readingMode == 1) {
+      final step = MediaQuery.sizeOf(context).height * 0.85;
+      final target = (_scrollController.hasClients
+              ? _scrollController.offset + step
+              : step)
+          .clamp(0.0, _scrollController.hasClients
+              ? _scrollController.position.maxScrollExtent
+              : double.infinity);
+      _scrollController.animateTo(target,
+          duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+      return;
+    }
     if (_page < _urls!.length - 1) {
       _pageController.nextPage(
         duration: const Duration(milliseconds: 220),
@@ -214,6 +243,18 @@ class _ReaderPageState extends State<ReaderPage> {
     } else {
       _toast('已经是最后一页了');
     }
+  }
+
+  void _toggleReadingMode() {
+    setState(() => _readingMode = _readingMode == 1 ? 0 : 1);
+    final app = _app;
+    if (app != null) {
+      app.updateSettings(AppSettings(
+        lineId: app.settings.lineId,
+        readingMode: _readingMode,
+      ));
+    }
+    _toast(_readingMode == 1 ? '已切换为条漫模式' : '已切换为翻页模式');
   }
 
   void _toast(String message) {
@@ -300,12 +341,16 @@ class _ReaderPageState extends State<ReaderPage> {
         child: Text('暂无图片', style: TextStyle(color: Colors.white70)),
       );
     }
+    if (_readingMode == 1) {
+      return _buildWebtoon(urls);
+    }
     return PageView.builder(
       controller: _pageController,
       itemCount: urls.length,
       onPageChanged: (index) {
         setState(() => _page = index);
         _recordHistory();
+        widget.repository.prefetch(urls, lineId: _lineId, around: index);
       },
       itemBuilder: (context, index) {
         return GestureDetector(
@@ -325,6 +370,29 @@ class _ReaderPageState extends State<ReaderPage> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildWebtoon(List<String> urls) {
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTapUp: (_) => setState(() => _chromeVisible = !_chromeVisible),
+      child: ListView.builder(
+        controller: _scrollController,
+        itemCount: urls.length,
+        cacheExtent: 1500,
+        padding: EdgeInsets.zero,
+        itemBuilder: (context, index) {
+          widget.repository.prefetch(urls, lineId: _lineId, around: index);
+          return _ReaderImage(
+            key: ValueKey('webtoon-$_chapterIndex-$index-$_lineId'),
+            url: urls[index],
+            repository: widget.repository,
+            lineId: _lineId,
+            fit: BoxFit.fitWidth,
+          );
+        },
+      ),
     );
   }
 
@@ -375,6 +443,16 @@ class _ReaderPageState extends State<ReaderPage> {
                       ),
                   ],
                 ),
+              ),
+              IconButton(
+                tooltip: _readingMode == 1 ? '切换为翻页模式' : '切换为条漫模式',
+                icon: Icon(
+                  _readingMode == 1
+                      ? Icons.swap_horiz
+                      : Icons.view_day_outlined,
+                  color: Colors.white,
+                ),
+                onPressed: _toggleReadingMode,
               ),
               IconButton(
                 tooltip: '阅读历史',
@@ -489,11 +567,13 @@ class _ReaderImage extends StatefulWidget {
     required this.url,
     required this.repository,
     required this.lineId,
+    this.fit = BoxFit.contain,
   });
 
   final String url;
   final ComicRepository repository;
   final int lineId;
+  final BoxFit fit;
 
   @override
   State<_ReaderImage> createState() => _ReaderImageState();
@@ -527,7 +607,7 @@ class _ReaderImageState extends State<_ReaderImage> {
       _error = null;
     });
     try {
-      final bytes = await widget.repository.fetchImage(
+      final bytes = await widget.repository.fetchImageCached(
         widget.url,
         lineId: widget.lineId,
       );
@@ -551,7 +631,7 @@ class _ReaderImageState extends State<_ReaderImage> {
     if (bytes != null) {
       return Image.memory(
         bytes,
-        fit: BoxFit.contain,
+        fit: widget.fit,
         filterQuality: FilterQuality.medium,
         gaplessPlayback: true,
       );

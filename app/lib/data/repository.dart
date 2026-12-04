@@ -32,6 +32,38 @@ class ComicRepository {
     return _lines!;
   }
 
+  final Map<String, Uint8List> _imageCache = <String, Uint8List>{};
+  final List<String> _cacheOrder = <String>[];
+  static const int _cacheLimit = 16;
+
+  /// 带内存 LRU 的图片下载（同一页重复进入不再走网络）。
+  Future<Uint8List> fetchImageCached(String url, {int lineId = 0}) async {
+    final key = '$lineId:$url';
+    final hit = _imageCache[key];
+    if (hit != null) return hit;
+    final bytes = await fetchImage(url, lineId: lineId);
+    _imageCache[key] = bytes;
+    _cacheOrder.add(key);
+    while (_cacheOrder.length > _cacheLimit) {
+      _imageCache.remove(_cacheOrder.removeAt(0));
+    }
+    return bytes;
+  }
+
+  /// 后台预取相邻页，让翻页几乎瞬开。
+  Future<void> prefetch(List<String> urls,
+      {int lineId = 0, int around = 0, int ahead = 2}) async {
+    final from = around + 1;
+    final to = (around + 1 + ahead).clamp(0, urls.length);
+    for (var i = from; i < to; i++) {
+      try {
+        await fetchImageCached(urls[i], lineId: lineId);
+      } catch (_) {
+        // 预取失败不影响阅读，翻到该页时会重试。
+      }
+    }
+  }
+
   Future<List<ComicSummary>> search(String keyword, {int page = 1}) =>
       api.search(keyword, page: page);
 

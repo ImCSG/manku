@@ -83,10 +83,15 @@ class AppSettings {
   /// 0 = 自动（默认线路）；否则为 SourceLine.id。
   final int lineId;
 
-  const AppSettings({this.lineId = 0});
+  /// 0 = 横向翻页；1 = 条漫（纵向连续滚动）。
+  final int readingMode;
 
-  Map<String, dynamic> toJson() => {'lineId': lineId};
+  const AppSettings({this.lineId = 0, this.readingMode = 0});
 
-  factory AppSettings.fromJson(Map<String, dynamic> j) =>
-      AppSettings(lineId: (j['lineId'] as num?)?.toInt() ?? 0);
+  Map<String, dynamic> toJson() => {'lineId': lineId, 'readingMode': readingMode};
+
+  factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
+        lineId: (j['lineId'] as num?)?.toInt() ?? 0,
+        readingMode: (j['readingMode'] as num?)?.toInt() ?? 0,
+      );
 }
