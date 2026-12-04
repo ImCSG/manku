@@ -30,6 +30,10 @@ class AppState extends ChangeNotifier {
   final ComicRepository repository;
   final LibraryStore store;
 
+  /// 阅读历史上限：只保留最近 50 部，超过 90 天未读的自动清理。
+  static const int maxHistory = 50;
+  static const Duration historyTtl = Duration(days: 90);
+
   bool ready = false;
   List<ShelfItem> shelf = [];
   List<ReadingHistory> history = [];
@@ -38,6 +42,7 @@ class AppState extends ChangeNotifier {
   Future<void> init() async {
     shelf = await store.loadShelf();
     history = await store.loadHistory();
+    history = _pruneHistory(history);
     settings = await store.loadSettings();
     ready = true;
     notifyListeners();
@@ -103,7 +108,29 @@ class AppState extends ChangeNotifier {
       ),
       ...history.where((e) => e.comicId != comicId),
     ];
-    if (history.length > 100) history = history.sublist(0, 100);
+    history = _pruneHistory(history, keepFirst: comicId);
+    notifyListeners();
+    store.saveHistory(history);
+  }
+
+  /// 按「90 天内读过 + 最多 50 条」清理；keepFirst 保证刚读过的那本不被淘汰。
+  List<ReadingHistory> _pruneHistory(List<ReadingHistory> items,
+      {String? keepFirst}) {
+    final cutoff = DateTime.now().subtract(historyTtl);
+    final kept = <ReadingHistory>[];
+    for (final item in items) {
+      if (item.updatedAt.isBefore(cutoff) && item.comicId != keepFirst) {
+        continue;
+      }
+      kept.add(item);
+    }
+    kept.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    if (kept.length > maxHistory) kept.removeRange(maxHistory, kept.length);
+    return kept;
+  }
+
+  void removeHistory(String comicId) {
+    history = history.where((e) => e.comicId != comicId).toList();
     notifyListeners();
     store.saveHistory(history);
   }

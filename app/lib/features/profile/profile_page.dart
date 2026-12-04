@@ -15,6 +15,7 @@ import '../../state/auth_state.dart';
 import '../../widgets/app_section_header.dart';
 import '../../widgets/comic_cover.dart';
 import '../detail/detail_page.dart';
+import 'history_page.dart';
 import '../settings/settings_page.dart';
 
 /// 「我的」页：登录态头部 + 真实阅读历史 + 设置 / 关于。
@@ -88,13 +89,21 @@ class ProfilePage extends StatelessWidget {
               title: '阅读历史',
               subtitle: history.isEmpty ? null : '共 ${app.history.length} 条',
               padding: const EdgeInsets.fromLTRB(20, 22, 20, 10),
+              action: history.length > _historyPreview
+                  ? TextButton(
+                      onPressed: () => _openHistory(context),
+                      child: const Text('查看全部'),
+                    )
+                  : null,
             ),
           ),
           if (history.isEmpty)
             const SliverToBoxAdapter(child: _EmptyHistory())
           else
             SliverList.builder(
-              itemCount: history.length,
+              itemCount: history.length > _historyPreview
+                  ? _historyPreview
+                  : history.length,
               itemBuilder: (context, index) {
                 final item = history[index];
                 return _HistoryTile(
@@ -158,6 +167,16 @@ class ProfilePage extends StatelessWidget {
           ),
           const SliverToBoxAdapter(child: SizedBox(height: 28)),
         ],
+      ),
+    );
+  }
+
+  static const int _historyPreview = 8;
+
+  void _openHistory(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => HistoryPage(repository: repository),
       ),
     );
   }
