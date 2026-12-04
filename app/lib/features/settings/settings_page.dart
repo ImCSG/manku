@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../data/repository.dart';
 import '../../domain/library_models.dart';
+import '../../remote/remote_config.dart';
 import '../../state/app_state.dart';
 
 /// 「我的」页：图源线路选择、清历史、清缓存、版本与关于。
@@ -13,6 +14,14 @@ class SettingsPage extends StatefulWidget {
   final ComicRepository repository;
 
   static const String appVersion = '0.7.1';
+
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  late Future<List<SourceLine>> _linesFuture;
 
   Future<void> _refreshRemote() async {
     final config = await RemoteConfigService().load(useCacheOnFailure: false);
@@ -28,13 +37,6 @@ class SettingsPage extends StatefulWidget {
       ),
     );
   }
-
-  @override
-  State<SettingsPage> createState() => _SettingsPageState();
-}
-
-class _SettingsPageState extends State<SettingsPage> {
-  late Future<List<SourceLine>> _linesFuture;
   List<LineSpeed> _speeds = const [];
   bool _testing = false;
 
