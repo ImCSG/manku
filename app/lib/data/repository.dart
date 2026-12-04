@@ -69,7 +69,8 @@ class ComicRepository {
             .get(Uri.parse(l.url.replaceAll(RegExp(r'/$'), '') + path), headers: {
           'User-Agent':
               'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36',
-        });
+          'Referer': 'https://www.manhuaku.com.cn/',
+        }).timeout(const Duration(seconds: 20));
         if (r.statusCode == 200 && r.bodyBytes.length > 200) {
           return r.bodyBytes;
         }

@@ -1,6 +1,5 @@
 import 'dart:typed_data';
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:mhk_source/mhk_source.dart';
 import 'package:provider/provider.dart';
@@ -10,13 +9,6 @@ import '../../state/app_state.dart';
 import '../../widgets/error_view.dart';
 import '../../widgets/loading_view.dart';
 
-const String _readerUserAgent =
-    'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36';
-
-const Map<String, String> _readerHeaders = {
-  'User-Agent': _readerUserAgent,
-  'Referer': 'https://www.manhuaku.com.cn/',
-};
 
 /// 阅读器：横向翻页 + 双指缩放 + 页码 HUD + 上一话/下一话 + 失败重试/切线路。
 ///
@@ -490,7 +482,7 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 }
 
-/// 单页图片：优先 CachedNetworkImage，失败自动用 repository.fetchImage 兜底。
+/// 单页图片：直接走 repository.fetchImage（带浏览器 UA、超时、多线路轮换）。
 class _ReaderImage extends StatefulWidget {
   const _ReaderImage({
     super.key,
@@ -511,6 +503,22 @@ class _ReaderImageState extends State<_ReaderImage> {
   Uint8List? _bytes;
   bool _downloading = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _download();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ReaderImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _bytes = null;
+      _error = null;
+      _download();
+    }
+  }
 
   Future<void> _download() async {
     if (_downloading) return;
@@ -548,34 +556,22 @@ class _ReaderImageState extends State<_ReaderImage> {
         gaplessPlayback: true,
       );
     }
-    if (_downloading) {
-      return const Center(
-        child: SizedBox(
-          width: 26,
-          height: 26,
-          child: CircularProgressIndicator(
-            strokeWidth: 2.2,
-            color: Colors.white70,
-          ),
-        ),
-      );
-    }
-    final error = _error;
-    if (error != null) {
+    if (_error != null) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.broken_image_outlined,
-                color: Colors.white54, size: 40),
-            const SizedBox(height: 8),
-            const Text(
-              '图片加载失败',
-              style: TextStyle(color: Colors.white70, fontSize: 13),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white70, fontSize: 13),
+              ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
             OutlinedButton(
-              onPressed: _download,
+              onPressed: _downloading ? null : _download,
               style: OutlinedButton.styleFrom(
                 foregroundColor: Colors.white70,
                 side: const BorderSide(color: Colors.white38),
@@ -586,32 +582,15 @@ class _ReaderImageState extends State<_ReaderImage> {
         ),
       );
     }
-    return CachedNetworkImage(
-      imageUrl: widget.url,
-      fit: BoxFit.contain,
-      httpHeaders: _readerHeaders,
-      placeholder: (context, _) => const Center(
-        child: SizedBox(
-          width: 26,
-          height: 26,
-          child: CircularProgressIndicator(
-            strokeWidth: 2.2,
-            color: Colors.white70,
-          ),
+    return const Center(
+      child: SizedBox(
+        width: 26,
+        height: 26,
+        child: CircularProgressIndicator(
+          strokeWidth: 2.2,
+          color: Colors.white70,
         ),
       ),
-      errorWidget: (context, failedUrl, error) {
-        _scheduleDownload();
-        return const SizedBox.shrink();
-      },
     );
-  }
-
-  /// CachedNetworkImage 失败后，用 repository 再兜底下载一次。
-  void _scheduleDownload() {
-    if (_downloading || _bytes != null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !_downloading && _bytes == null) _download();
-    });
   }
 }
