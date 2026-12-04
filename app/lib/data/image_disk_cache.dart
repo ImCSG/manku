@@ -64,13 +64,18 @@ class ImageDiskCache {
   }
 
   void _prune(Directory dir) {
-    dir.list().then((entries) {
-      final files = entries.whereType<File>().toList();
+    () async {
+      final files = <File>[];
+      await for (final e in dir.list()) {
+        if (e is File) files.add(e);
+      }
       if (files.length <= maxFiles) return;
       files.sort((a, b) => a.statSync().modified.compareTo(b.statSync().modified));
       for (final f in files.take(files.length - maxFiles)) {
-        f.delete().catchError((_) => f);
+        try {
+          await f.delete();
+        } catch (_) {}
       }
-    }).catchError((_) {});
+    }();
   }
 }

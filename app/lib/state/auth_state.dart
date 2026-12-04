@@ -44,12 +44,13 @@ class AuthState extends ChangeNotifier {
       captcha: captcha,
     );
     if (result.success) {
+      final nick = email.split('@').first;
       this.email = email;
-      nickname = email.split('@').first;
+      nickname = nick;
       _cookie = result.cookies;
       await _store.saveSession({
         'email': email,
-        'nickname': nickname,
+        'nickname': nick,
         'cookie': result.cookies,
       });
       notifyListeners();

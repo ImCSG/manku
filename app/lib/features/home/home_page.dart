@@ -537,7 +537,7 @@ class _UpdateTile extends StatelessWidget {
                 url: item.cover,
                 repository: repository,
                 lineId: lineId,
-                borderRadius: MankuRadius.sm,
+                borderRadius: BorderRadius.circular(MankuRadius.sm),
                 fit: BoxFit.cover,
               ),
             ),

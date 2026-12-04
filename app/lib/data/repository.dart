@@ -61,20 +61,20 @@ class ComicRepository {
     if (hit != null) return Future.value(hit);
     final running = _inflight[key];
     if (running != null) return running;
-    final future = _disk.read(url).then((cached) {
-      if (cached != null) return cached;
-      return fetchImage(url, lineId: lineId).then((bytes) {
+    final future = () async {
+      final cached = await _disk.read(url);
+      final Uint8List bytes =
+          cached ?? await fetchImage(url, lineId: lineId);
+      if (cached == null) {
         _disk.write(url, bytes);
-        return bytes;
-      });
-    }).then((bytes) {
+      }
       _imageCache[key] = bytes;
       _cacheOrder.add(key);
       while (_cacheOrder.length > _cacheLimit) {
         _imageCache.remove(_cacheOrder.removeAt(0));
       }
       return bytes;
-    });
+    }();
     _inflight[key] = future;
     return future.whenComplete(() => _inflight.remove(key));
   }
