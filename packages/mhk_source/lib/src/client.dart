@@ -1,3 +1,8 @@
+import 'dart:convert';
+
+import 'package:html/parser.dart' as html_parser;
+import 'package:http/http.dart' as http;
+
 import 'models.dart';
 
 /// 源接口契约。实现见 ManhuakuClient。
@@ -33,26 +38,351 @@ class ManhuakuException implements Exception {
 ///           `var totalPages = parseInt('N');`
 ///           `var imgBaseUrl = '...' + ('<uuid>' || '标题') + '/';`
 /// - lines:  GET /api/source-lines/1
+///
+/// HTML 解析全部抽成静态纯函数，便于用 fixture 单测。
 class ManhuakuClient implements ManhuakuApi {
-  ManhuakuClient({String baseUrl = 'https://www.manhuaku.com.cn'})
-      : _baseUrl = baseUrl;
+  ManhuakuClient({
+    String baseUrl = 'https://www.manhuaku.com.cn',
+    http.Client? httpClient,
+  })  : _baseUrl = _normalizeBase(baseUrl),
+        _http = httpClient ?? http.Client();
 
-  // ignore: unused_field
+  /// 普通 Android 移动浏览器 UA。
+  static const String mobileUserAgent =
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+  static const Duration requestTimeout = Duration(seconds: 20);
+
+  /// 总尝试次数（首次 + 重试 2 次）。
+  static const int maxAttempts = 3;
+
+  /// 接口不可用时的内置线路（顺序与站点默认一致）。
+  static const List<SourceLine> fallbackSourceLines = [
+    SourceLine(
+      id: 3,
+      name: 'us2',
+      url: 'https://us2.manhuaku.com.cn',
+      isDefault: true,
+    ),
+    SourceLine(id: 1, name: 'image1', url: 'https://image1.manhuaku.com.cn'),
+    SourceLine(id: 2, name: 'us1', url: 'https://us1.manhuaku.com.cn'),
+    SourceLine(id: 4, name: 'image3', url: 'https://image3.manhuaku.com.cn'),
+  ];
+
   final String _baseUrl;
+  final http.Client _http;
 
   @override
-  Future<List<ComicSummary>> search(String keyword, {int page = 1}) =>
-      throw UnimplementedError('source-dev: implement');
+  Future<List<ComicSummary>> search(String keyword, {int page = 1}) async {
+    final uri = Uri.parse('$_baseUrl/search').replace(queryParameters: {
+      'query': keyword,
+      'page': '$page',
+    });
+    return parseSearchResults(await _getText(uri));
+  }
 
   @override
-  Future<ComicDetail> comic(String comicId) =>
-      throw UnimplementedError('source-dev: implement');
+  Future<ComicDetail> comic(String comicId) async {
+    final detailUri = Uri.parse('$_baseUrl/comic/$comicId.html');
+    final detailHtml = await _getText(detailUri);
+    final detail = parseComicDetail(detailHtml, comicId);
+    final latestPath = parseLatestChapterPath(detailHtml);
+    if (latestPath == null) return detail;
+
+    final chaptersHtml = await _getText(_resolve(latestPath));
+    final chapters = parseChapters(chaptersHtml, comicId);
+    return ComicDetail(
+      id: detail.id,
+      title: detail.title,
+      status: detail.status,
+      author: detail.author,
+      type: detail.type,
+      updated: detail.updated,
+      description: detail.description,
+      cover: detail.cover,
+      chapters: chapters,
+    );
+  }
 
   @override
-  Future<ChapterPages> pages(String comicId, String chapterId) =>
-      throw UnimplementedError('source-dev: implement');
+  Future<ChapterPages> pages(String comicId, String chapterId) async {
+    final uri = Uri.parse('$_baseUrl/chapter/$comicId-$chapterId.html');
+    return parseChapterPages(await _getText(uri));
+  }
 
   @override
-  Future<List<SourceLine>> sourceLines() =>
-      throw UnimplementedError('source-dev: implement');
+  Future<List<SourceLine>> sourceLines() async {
+    try {
+      final body = await _getText(Uri.parse('$_baseUrl/api/source-lines/1'));
+      final lines = parseSourceLines(body);
+      if (lines.isNotEmpty) return lines;
+    } on Exception {
+      // 线路接口不是关键路径，失败时回退到内置线路。
+    }
+    return List<SourceLine>.of(fallbackSourceLines);
+  }
+
+  /// 请求并返回 UTF-8 文本；网络/超时/5xx 重试，共 [maxAttempts] 次。
+  Future<String> _getText(Uri uri) async {
+    Object? lastError;
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        final response =
+            await _http.get(uri, headers: _headers).timeout(requestTimeout);
+        if (response.statusCode == 200) {
+          return utf8.decode(response.bodyBytes, allowMalformed: true);
+        }
+        final error = ManhuakuException(
+          'HTTP ${response.statusCode}: $uri',
+          statusCode: response.statusCode,
+        );
+        if (response.statusCode >= 400 && response.statusCode < 500) {
+          throw error;
+        }
+        lastError = error;
+      } on ManhuakuException catch (error) {
+        final code = error.statusCode;
+        if (code != null && code >= 400 && code < 500) rethrow;
+        lastError = error;
+      } catch (error) {
+        lastError = error;
+      }
+      if (attempt < maxAttempts - 1) {
+        await Future<void>.delayed(Duration(milliseconds: 600 * (attempt + 1)));
+      }
+    }
+    if (lastError is ManhuakuException) throw lastError;
+    throw ManhuakuException('请求失败: $uri ($lastError)');
+  }
+
+  static Map<String, String> get _headers => const {
+        'User-Agent': mobileUserAgent,
+        'Accept':
+            'text/html,application/xhtml+xml,application/json,image/webp,*/*',
+        'Accept-Language': 'zh-CN,zh;q=0.9',
+        'Accept-Encoding': 'identity',
+      };
+
+  Uri _resolve(String pathOrUrl) {
+    final parsed = Uri.tryParse(pathOrUrl);
+    if (parsed != null && parsed.hasScheme) return parsed;
+    if (pathOrUrl.startsWith('/')) return Uri.parse('$_baseUrl$pathOrUrl');
+    return Uri.parse('$_baseUrl/$pathOrUrl');
+  }
+
+  static String _normalizeBase(String base) {
+    var value = base.trim();
+    while (value.endsWith('/')) {
+      value = value.substring(0, value.length - 1);
+    }
+    return value;
+  }
+
+  // ---------------------------------------------------------------------------
+  // HTML / JSON 纯解析函数（fixture 可单测）
+  // ---------------------------------------------------------------------------
+
+  /// 搜索页：`a.book` → id / title / cover / latest，保持网页顺序。
+  static List<ComicSummary> parseSearchResults(String htmlText) {
+    final document = html_parser.parse(htmlText);
+    final results = <ComicSummary>[];
+    for (final link in document.querySelectorAll('a.book')) {
+      final href = link.attributes['href'] ?? '';
+      final match = RegExp(r'/comic/([^/?#]+)\.html').firstMatch(href);
+      if (match == null) continue;
+      final thumb = link.querySelector('.thumb');
+      final headingText = _cleanText(link.querySelector('h3')?.text);
+      final title = headingText.isNotEmpty
+          ? headingText
+          : _cleanText(thumb?.attributes['aria-label']);
+      var cover = _backgroundUrl(thumb?.attributes['style'] ?? '');
+      if (cover.isEmpty) {
+        cover = thumb?.querySelector('img')?.attributes['src']?.trim() ?? '';
+      }
+      results.add(ComicSummary(
+        id: match.group(1)!,
+        title: title,
+        cover: cover,
+        latest: _cleanText(thumb?.attributes['data-title']),
+      ));
+    }
+    return results;
+  }
+
+  /// 详情页正文（不含章节列表，章节另取阅读页抽屉）。
+  static ComicDetail parseComicDetail(String htmlText, String comicId) {
+    final document = html_parser.parse(htmlText);
+    final meta = <String, String>{};
+    for (final paragraph in document.querySelectorAll('.profile-meta p')) {
+      final keyNode = paragraph.querySelector('b');
+      if (keyNode == null) continue;
+      final rawKey = keyNode.text;
+      final key = _cleanText(rawKey).replaceFirst(RegExp(r'[：:]$'), '');
+      final fullText = paragraph.text;
+      final value = fullText.startsWith(rawKey)
+          ? fullText.substring(rawKey.length)
+          : fullText;
+      meta[key] = _cleanText(value);
+    }
+
+    var cover = '';
+    final ogImage = document.querySelector('meta[property="og:image"]');
+    if (ogImage != null) cover = ogImage.attributes['content']?.trim() ?? '';
+    if (cover.isEmpty) {
+      final coverNode = document.querySelector('.cover');
+      cover = _backgroundUrl(coverNode?.attributes['style'] ?? '');
+    }
+
+    return ComicDetail(
+      id: comicId,
+      title: _cleanText(
+              document.querySelector('.profile-title h1')?.text)
+          .replaceAll(RegExp(r'\s+'), ' '),
+      status: _cleanText(document.querySelector('.profile-title span')?.text),
+      author: meta['作者'] ?? '',
+      type: meta['类型'] ?? '',
+      updated: meta['更新'] ?? '',
+      description: _cleanText(document.querySelector('.profile-desc')?.text),
+      cover: cover,
+    );
+  }
+
+  /// 详情页「最新章节」链接，用于拉取完整目录。
+  static String? parseLatestChapterPath(String htmlText) {
+    final document = html_parser.parse(htmlText);
+    final href = document.querySelector('.profile-latest a')?.attributes['href'];
+    final value = href?.trim() ?? '';
+    return value.isEmpty ? null : value;
+  }
+
+  /// 阅读页抽屉 `.drawer-list`：全量章节，正序去重，index 从 1。
+  static List<Chapter> parseChapters(String htmlText, String comicId) {
+    final document = html_parser.parse(htmlText);
+    final container = document.querySelector('.drawer-list');
+    if (container == null) return const [];
+    final pattern =
+        RegExp('/chapter/${RegExp.escape(comicId)}-(\\d+)\\.html');
+    final seen = <String>{};
+    final chapters = <Chapter>[];
+    for (final anchor in container.querySelectorAll('a[href]')) {
+      final match = pattern.firstMatch(anchor.attributes['href'] ?? '');
+      if (match == null) continue;
+      final id = match.group(1)!;
+      if (!seen.add(id)) continue;
+      chapters.add(Chapter(
+        id: id,
+        name: _cleanText(anchor.text),
+        index: chapters.length + 1,
+      ));
+    }
+    return chapters;
+  }
+
+  /// 阅读页：totalPages + imgBaseUrl → images[1..N]；解析失败兜底扫 data-src。
+  static ChapterPages parseChapterPages(String htmlText) {
+    final totalMatch = RegExp(
+      r"totalPages\s*=\s*parseInt\(\s*'(\d+)'\s*\)",
+    ).firstMatch(htmlText);
+    final baseMatch = RegExp(r"imgBaseUrl\s*=\s*([^;]+);").firstMatch(htmlText);
+
+    if (totalMatch != null && baseMatch != null) {
+      final total = int.parse(totalMatch.group(1)!);
+      final base = resolveImageBaseUrl(baseMatch.group(1)!);
+      return ChapterPages(
+        total: total,
+        baseUrl: base,
+        images: [for (var i = 1; i <= total; i++) '$base$i.webp'],
+      );
+    }
+
+    final fallback = RegExp(
+      r'''data-src="(https?://[^"]+\.(?:webp|jpg|jpeg|png))"''',
+      caseSensitive: false,
+    ).allMatches(htmlText).map((m) => m.group(1)!).toList();
+    if (fallback.isEmpty) {
+      throw const ManhuakuException('解析不到图片列表');
+    }
+    return ChapterPages(
+      total: fallback.length,
+      baseUrl: '',
+      images: fallback,
+    );
+  }
+
+  /// 把 JS 字符串拼接表达式还原成字符串：`'A' + ('B' || 'C') + '/'` → `AB/`。
+  static String resolveImageBaseUrl(String expression) {
+    final withOr = expression.replaceAllMapped(
+      RegExp(r"\('([^']*)'\s*\|\|\s*'[^']*'\)"),
+      (match) => "'${match.group(1)}'",
+    );
+    final buffer = StringBuffer();
+    for (final match in RegExp(r"'([^']*)'").allMatches(withOr)) {
+      buffer.write(match.group(1));
+    }
+    final base = buffer.toString();
+    if (base.isNotEmpty && !base.endsWith('/')) return '$base/';
+    return base;
+  }
+
+  /// `/api/source-lines/1` → 线路列表（过滤 disabled，默认线路优先，再按 sort）。
+  static List<SourceLine> parseSourceLines(String jsonText) {
+    Object? decoded;
+    try {
+      decoded = jsonDecode(jsonText);
+    } on FormatException {
+      return const [];
+    }
+    if (decoded is! Map) return const [];
+    final data = decoded['data'];
+    if (data is! Map) return const [];
+    final rawLines = data['lines'];
+    if (rawLines is! List) return const [];
+
+    final enabled = <Map<String, dynamic>>[];
+    for (final item in rawLines) {
+      if (item is! Map) continue;
+      final line = <String, dynamic>{};
+      for (final entry in item.entries) {
+        line['${entry.key}'] = entry.value;
+      }
+      if (line['enabled'] == false) continue;
+      enabled.add(line);
+    }
+
+    enabled.sort((a, b) {
+      final aDefault = a['isDefault'] == true ? 0 : 1;
+      final bDefault = b['isDefault'] == true ? 0 : 1;
+      if (aDefault != bDefault) return aDefault.compareTo(bDefault);
+      final aSort = (a['sort'] as num?)?.toInt() ?? 0;
+      final bSort = (b['sort'] as num?)?.toInt() ?? 0;
+      return aSort.compareTo(bSort);
+    });
+
+    return [
+      for (final line in enabled)
+        SourceLine(
+          id: (line['id'] as num?)?.toInt() ?? 0,
+          name: _lineName(line),
+          url: (line['url'] as String? ?? '').replaceAll(RegExp(r'/+$'), ''),
+          isDefault: line['isDefault'] == true,
+        ),
+    ];
+  }
+
+  static String _lineName(Map<String, dynamic> line) {
+    final name = _cleanText(line['name'] as String?);
+    if (name.isNotEmpty) return name;
+    final url = line['url'] as String? ?? '';
+    return Uri.tryParse(url)?.host ?? url;
+  }
+
+  static String _backgroundUrl(String style) {
+    final match =
+        RegExp(r"""url\(\s*['"]?([^'")]+)""").firstMatch(style);
+    return match?.group(1)?.trim() ?? '';
+  }
+
+  static String _cleanText(String? text) =>
+      (text ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
 }
