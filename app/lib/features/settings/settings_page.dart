@@ -1,0 +1,246 @@
+import 'package:flutter/material.dart';
+import 'package:mhk_source/mhk_source.dart';
+import 'package:provider/provider.dart';
+
+import '../../data/repository.dart';
+import '../../domain/library_models.dart';
+import '../../state/app_state.dart';
+
+/// 「我的」页：图源线路选择、清历史、清缓存、版本与关于。
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key, required this.repository});
+
+  final ComicRepository repository;
+
+  static const String appVersion = '0.1.0';
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  late Future<List<SourceLine>> _linesFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _linesFuture = widget.repository.lines(refresh: true);
+  }
+
+  void _reloadLines() {
+    setState(() {
+      _linesFuture = widget.repository.lines(refresh: true);
+    });
+  }
+
+  void _selectLine(int lineId, String name) {
+    final app = context.read<AppState>();
+    app.updateSettings(AppSettings(lineId: lineId));
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text('图源线路已切换为：$name')));
+  }
+
+  Future<void> _clearHistory() async {
+    final app = context.read<AppState>();
+    if (app.history.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('暂无阅读历史')),
+      );
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('清空阅读历史'),
+        content: Text('将删除 ${app.history.length} 条阅读记录，书架收藏不受影响。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('清空'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    app.clearHistory();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('阅读历史已清空')),
+    );
+  }
+
+  void _clearImageCache() {
+    PaintingBinding.instance.imageCache
+      ..clear()
+      ..clearLiveImages();
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(content: Text('图片缓存已清理')));
+  }
+
+  void _showAbout() {
+    showAboutDialog(
+      context: context,
+      applicationName: '漫库',
+      applicationVersion: SettingsPage.appVersion,
+      applicationLegalese: '数据源：manhuaku.com.cn\n仅供学习交流，请支持正版。',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.watch<AppState>();
+    final scheme = Theme.of(context).colorScheme;
+    final settings = app.settings;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('我的')),
+      body: ListView(
+        children: [
+          const _SectionHeader('图源线路'),
+          FutureBuilder<List<SourceLine>>(
+            future: _linesFuture,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  child: LinearProgressIndicator(minHeight: 2),
+                );
+              }
+              final lines = snapshot.data ?? const <SourceLine>[];
+              if (lines.isEmpty) {
+                return ListTile(
+                  title: const Text('线路加载失败'),
+                  subtitle: const Text('不影响阅读，可稍后重试'),
+                  trailing: TextButton(
+                    onPressed: _reloadLines,
+                    child: const Text('重试'),
+                  ),
+                );
+              }
+              return Column(
+                children: [
+                  _LineTile(
+                    title: '自动（默认线路）',
+                    subtitle: '由源站决定，通常最稳',
+                    selected: settings.lineId == 0,
+                    onTap: () => _selectLine(0, '自动'),
+                  ),
+                  for (final line in lines)
+                    _LineTile(
+                      title: line.isDefault ? '${line.name}（默认）' : line.name,
+                      subtitle: line.url,
+                      selected: settings.lineId == line.id,
+                      onTap: () => _selectLine(line.id, line.name),
+                    ),
+                ],
+              );
+            },
+          ),
+          const Divider(),
+          const _SectionHeader('阅读'),
+          ListTile(
+            leading: const Icon(Icons.history),
+            title: const Text('清空阅读历史'),
+            subtitle: Text(
+              app.history.isEmpty ? '暂无记录' : '共 ${app.history.length} 条记录',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _clearHistory,
+          ),
+          ListTile(
+            leading: const Icon(Icons.cleaning_services_outlined),
+            title: const Text('清除图片缓存'),
+            subtitle: const Text('清理已下载的封面与章节图片'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _clearImageCache,
+          ),
+          const Divider(),
+          const _SectionHeader('关于'),
+          ListTile(
+            leading: const Icon(Icons.info_outline),
+            title: const Text('版本'),
+            trailing: Text(
+              SettingsPage.appVersion,
+              style: TextStyle(color: scheme.onSurfaceVariant),
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.public),
+            title: const Text('数据源'),
+            subtitle: const Text('manhuaku.com.cn'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.favorite_outline),
+            title: const Text('关于漫库'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _showAbout,
+          ),
+          const SizedBox(height: 24),
+        ],
+      ),
+    );
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader(this.title);
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+      child: Text(
+        title,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: scheme.primary,
+        ),
+      ),
+    );
+  }
+}
+
+class _LineTile extends StatelessWidget {
+  const _LineTile({
+    required this.title,
+    required this.subtitle,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String title;
+  final String subtitle;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListTile(
+      leading: Icon(
+        selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+        color: selected ? scheme.primary : scheme.outline,
+      ),
+      title: Text(title),
+      subtitle: Text(
+        subtitle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 11),
+      ),
+      trailing: selected
+          ? Icon(Icons.check, color: scheme.primary, size: 20)
+          : null,
+      onTap: onTap,
+    );
+  }
+}
