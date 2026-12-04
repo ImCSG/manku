@@ -10,13 +10,15 @@ import '../../widgets/comic_cover.dart';
 import '../../widgets/empty_view.dart';
 import '../detail/detail_page.dart';
 
-/// 书架：最近阅读（横滑）+ 收藏网格（3:4 封面卡片，长按/角标移出）。
+/// 书架：只展示收藏网格（3:4 封面卡片，长按/角标移出）。
+///
+/// 「最近阅读」已统一收进「我的」页的阅读历史，这里不再重复展示。
 class ShelfPage extends StatelessWidget {
   const ShelfPage({super.key, required this.repository, this.onExplore});
 
   final ComicRepository repository;
 
-  /// 「去发现」回调：由 AppShell 切到底部导航的发现 tab。
+  /// 「去发现」回调；为空时不展示相关按钮（避免点了没反应）。
   final VoidCallback? onExplore;
 
   void _openDetail(
@@ -70,11 +72,10 @@ class ShelfPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
     final shelf = app.shelf;
-    final recent = app.recentHistory.take(8).toList();
     final lineId = app.settings.lineId;
 
     final Widget body;
-    if (shelf.isEmpty && recent.isEmpty) {
+    if (shelf.isEmpty) {
       body = EmptyView(
         icon: Icons.collections_bookmark_outlined,
         title: '书架空空如也',
@@ -91,188 +92,48 @@ class ShelfPage extends StatelessWidget {
       body = CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          if (recent.isNotEmpty)
-            SliverToBoxAdapter(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  AppSectionHeader(
-                    title: '最近阅读',
-                    subtitle: '${recent.length} 部，继续上次的进度',
-                    action: onExplore == null
-                        ? null
-                        : TextButton(
-                            onPressed: onExplore,
-                            child: const Text('找新书'),
-                          ),
-                  ),
-                  SizedBox(
-                    height: 186,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      itemCount: recent.length,
-                      separatorBuilder: (_, __) =>
-                          const SizedBox(width: MankuSpacing.sm),
-                      itemBuilder: (context, index) {
-                        final history = recent[index];
-                        return _RecentCard(
-                          history: history,
-                          repository: repository,
-                          lineId: lineId,
-                          onTap: () => _openDetail(
-                            context,
-                            comicId: history.comicId,
-                            title: history.title,
-                            cover: history.cover,
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
           SliverToBoxAdapter(
             child: AppSectionHeader(
               title: '我的收藏',
-              subtitle: shelf.isEmpty ? null : '共 ${shelf.length} 部',
+              subtitle: '共 ${shelf.length} 部',
             ),
           ),
-          if (shelf.isEmpty)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.collections_bookmark_outlined,
-                      size: 20,
-                      color: Theme.of(context).colorScheme.outline,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '还没有收藏，去详情页点「加入书架」',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 28),
+            sliver: SliverGrid(
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 160,
+                mainAxisSpacing: 16,
+                crossAxisSpacing: 12,
+                childAspectRatio: 0.60,
               ),
-            )
-          else
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 2, 16, 28),
-              sliver: SliverGrid(
-                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 160,
-                  mainAxisSpacing: 16,
-                  crossAxisSpacing: 12,
-                  childAspectRatio: 0.60,
-                ),
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                    final item = shelf[index];
-                    return _ShelfTile(
-                      item: item,
-                      repository: repository,
-                      lineId: lineId,
-                      onOpen: () => _openDetail(
-                        context,
-                        comicId: item.comicId,
-                        title: item.title,
-                        cover: item.cover,
-                      ),
-                      onRemove: () => _confirmRemove(context, item),
-                    );
-                  },
-                  childCount: shelf.length,
-                ),
+              delegate: SliverChildBuilderDelegate(
+                (context, index) {
+                  final item = shelf[index];
+                  return _ShelfTile(
+                    item: item,
+                    repository: repository,
+                    lineId: lineId,
+                    onOpen: () => _openDetail(
+                      context,
+                      comicId: item.comicId,
+                      title: item.title,
+                      cover: item.cover,
+                    ),
+                    onRemove: () => _confirmRemove(context, item),
+                  );
+                },
+                childCount: shelf.length,
               ),
             ),
+          ),
         ],
       );
     }
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('书架'),
-        actions: [
-          IconButton(
-            tooltip: '找书',
-            icon: const Icon(Icons.search),
-            onPressed: onExplore,
-          ),
-        ],
-      ),
+      appBar: AppBar(title: const Text('书架')),
       body: body,
-    );
-  }
-}
-
-/// 最近阅读卡片：封面 + 书名 + 进度。
-class _RecentCard extends StatelessWidget {
-  const _RecentCard({
-    required this.history,
-    required this.repository,
-    required this.lineId,
-    required this.onTap,
-  });
-
-  final ReadingHistory history;
-  final ComicRepository repository;
-  final int lineId;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return SizedBox(
-      width: 104,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: MankuRadius.card,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: SizedBox(
-                width: 104,
-                child: ComicCover(
-                  url: history.cover,
-                  repository: repository,
-                  lineId: lineId,
-                  borderRadius: MankuRadius.card,
-                  fit: BoxFit.cover,
-                ),
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              history.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: scheme.onSurface,
-              ),
-            ),
-            Text(
-              history.chapterName.isEmpty
-                  ? '第 ${history.page} 页'
-                  : '${history.chapterName} · 第 ${history.page} 页',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 10.5, color: scheme.onSurfaceVariant),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }
@@ -320,7 +181,9 @@ class _ShelfTile extends StatelessWidget {
                     boxShadow: [
                       BoxShadow(
                         color: Colors.black.withValues(
-                          alpha: theme.brightness == Brightness.dark ? 0.35 : 0.07,
+                          alpha: theme.brightness == Brightness.dark
+                              ? 0.35
+                              : 0.07,
                         ),
                         blurRadius: 14,
                         offset: const Offset(0, 5),

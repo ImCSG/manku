@@ -5,9 +5,10 @@ import 'package:provider/provider.dart';
 import '../../state/auth_state.dart';
 import '../../widgets/error_view.dart';
 
-/// 登录页：邮箱 + 密码 + 算术验证码，走站点真实登录接口。
+/// 登录 / 注册页：同一个页面切换两种模式。
 ///
-/// 登录成功后 pop(true)；「我的」页可据此刷新展示。
+/// - 登录：邮箱 + 密码 + 算术验证码，走站点真实登录接口，成功后 pop(true)。
+/// - 注册：昵称 + 邮箱 + 密码 + 确认密码，成功后切回登录并回填邮箱。
 class AuthPage extends StatefulWidget {
   const AuthPage({super.key});
 
@@ -16,17 +17,28 @@ class AuthPage extends StatefulWidget {
 }
 
 class _AuthPageState extends State<AuthPage> {
+  static final RegExp _emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+
   late final AuthState _auth;
 
+  final TextEditingController _nickname = TextEditingController();
   final TextEditingController _email = TextEditingController();
   final TextEditingController _password = TextEditingController();
+  final TextEditingController _confirmPassword = TextEditingController();
   final TextEditingController _captchaInput = TextEditingController();
 
   Captcha? _captcha;
   bool _captchaLoading = false;
   bool _obscurePassword = true;
+  bool _obscureConfirm = true;
   bool _submitting = false;
+  bool _registerMode = false;
+
   String? _error;
+  String? _nicknameError;
+  String? _emailError;
+  String? _passwordError;
+  String? _confirmError;
 
   String? get _captchaHint {
     if (_captchaLoading) return '加载中…';
@@ -44,8 +56,10 @@ class _AuthPageState extends State<AuthPage> {
 
   @override
   void dispose() {
+    _nickname.dispose();
     _email.dispose();
     _password.dispose();
+    _confirmPassword.dispose();
     _captchaInput.dispose();
     super.dispose();
   }
@@ -82,6 +96,22 @@ class _AuthPageState extends State<AuthPage> {
       return;
     }
     setState(() => _captchaInput.text = '$answer');
+  }
+
+  /// 在同一页面切换登录 / 注册，同时清掉上一次的错误提示。
+  void _switchMode(bool register) {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _registerMode = register;
+      _error = null;
+      _nicknameError = null;
+      _emailError = null;
+      _passwordError = null;
+      _confirmError = null;
+    });
+    if (!register && _captcha == null && !_captchaLoading) {
+      _loadCaptcha();
+    }
   }
 
   Future<void> _submit() async {
@@ -151,27 +181,88 @@ class _AuthPageState extends State<AuthPage> {
     }
   }
 
-  void _showError(String message) {
-    setState(() => _error = message);
+  Future<void> _submitRegister() async {
+    if (_submitting) return;
+    FocusScope.of(context).unfocus();
+    final nickname = _nickname.text.trim();
+    final email = _email.text.trim();
+    final password = _password.text;
+    final confirm = _confirmPassword.text;
+
+    final nicknameError = nickname.isEmpty ? '请输入昵称' : null;
+    String? emailError;
+    if (email.isEmpty) {
+      emailError = '请输入邮箱';
+    } else if (!_emailPattern.hasMatch(email)) {
+      emailError = '邮箱格式不正确';
+    }
+    String? passwordError;
+    if (password.isEmpty) {
+      passwordError = '请输入密码';
+    } else if (password.length < 6) {
+      passwordError = '密码至少 6 位';
+    }
+    String? confirmError;
+    if (confirm.isEmpty) {
+      confirmError = '请再次输入密码';
+    } else if (confirm != password) {
+      confirmError = '两次输入的密码不一致';
+    }
+
+    setState(() {
+      _nicknameError = nicknameError;
+      _emailError = emailError;
+      _passwordError = passwordError;
+      _confirmError = confirmError;
+      _error = null;
+    });
+    if (nicknameError != null ||
+        emailError != null ||
+        passwordError != null ||
+        confirmError != null) {
+      return;
+    }
+
+    setState(() => _submitting = true);
+    try {
+      final result = await _auth.register(
+        nickname: nickname,
+        email: email,
+        password: password,
+      );
+      if (!mounted) return;
+      if (result.success) {
+        setState(() {
+          _submitting = false;
+          _registerMode = false;
+          _error = null;
+          _password.clear();
+          _confirmPassword.clear();
+          _nickname.clear();
+        });
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(const SnackBar(content: Text('注册成功，请登录')));
+        _loadCaptcha();
+        return;
+      }
+      setState(() {
+        _submitting = false;
+        _error = result.message.isEmpty
+            ? '注册失败，请稍后重试'
+            : result.message;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _error = describeError(error);
+      });
+    }
   }
 
-  void _showRegisterHint() {
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('还没有账号？'),
-        content: const Text(
-          '漫库目前使用 manhuaku.com.cn 的站内账号。\n'
-          '请用浏览器打开 manhuaku.com.cn 注册，注册成功后回到这里登录。',
-        ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('知道了'),
-          ),
-        ],
-      ),
-    );
+  void _showError(String message) {
+    setState(() => _error = message);
   }
 
   @override
@@ -179,7 +270,7 @@ class _AuthPageState extends State<AuthPage> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('登录')),
+      appBar: AppBar(title: Text(_registerMode ? '注册' : '登录')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
         children: [
@@ -191,7 +282,7 @@ class _AuthPageState extends State<AuthPage> {
           ),
           const SizedBox(height: 8),
           Text(
-            '登录漫库',
+            _registerMode ? '注册漫库' : '登录漫库',
             textAlign: TextAlign.center,
             style: theme.textTheme.titleLarge?.copyWith(
               fontWeight: FontWeight.w700,
@@ -199,7 +290,7 @@ class _AuthPageState extends State<AuthPage> {
           ),
           const SizedBox(height: 4),
           Text(
-            '使用 manhuaku.com.cn 账号登录',
+            _registerMode ? '创建 manhuaku.com.cn 账号' : '使用 manhuaku.com.cn 账号登录',
             textAlign: TextAlign.center,
             style: theme.textTheme.bodySmall?.copyWith(
               color: scheme.onSurfaceVariant,
@@ -210,107 +301,224 @@ class _AuthPageState extends State<AuthPage> {
             _ErrorBanner(message: _error!),
             const SizedBox(height: 12),
           ],
-          TextField(
-            key: const Key('auth_email'),
-            controller: _email,
-            keyboardType: TextInputType.emailAddress,
-            autofillHints: const [AutofillHints.email],
-            textInputAction: TextInputAction.next,
-            decoration: const InputDecoration(
-              labelText: '邮箱',
-              hintText: 'you@example.com',
-              prefixIcon: Icon(Icons.mail_outline),
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 14),
-          TextField(
-            key: const Key('auth_password'),
-            controller: _password,
-            obscureText: _obscurePassword,
-            autofillHints: const [AutofillHints.password],
-            textInputAction: TextInputAction.next,
-            decoration: InputDecoration(
-              labelText: '密码',
-              prefixIcon: const Icon(Icons.lock_outline),
-              border: const OutlineInputBorder(),
-              suffixIcon: IconButton(
-                tooltip: _obscurePassword ? '显示密码' : '隐藏密码',
-                icon: Icon(
-                  _obscurePassword
-                      ? Icons.visibility_outlined
-                      : Icons.visibility_off_outlined,
-                ),
-                onPressed: () => setState(
-                  () => _obscurePassword = !_obscurePassword,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(child: _buildCaptchaBox(scheme, theme)),
-              const SizedBox(width: 8),
-              IconButton.outlined(
-                tooltip: '换一道验证码',
-                onPressed: _captchaLoading ? null : _loadCaptcha,
-                icon: const Icon(Icons.refresh, size: 20),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  key: const Key('auth_captcha'),
-                  controller: _captchaInput,
-                  keyboardType: TextInputType.number,
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) => _submit(),
-                  decoration: const InputDecoration(
-                    labelText: '验证码',
-                    hintText: '输入计算结果',
-                    prefixIcon: Icon(Icons.verified_outlined),
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton(
-                onPressed: _captchaLoading ? null : _autoSolve,
-                child: const Text('自动计算'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 24),
-          FilledButton(
-            key: const Key('auth_submit'),
-            onPressed: _submitting ? null : _submit,
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(48),
-            ),
-            child: _submitting
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2.2),
-                  )
-                : const Text('登录'),
-          ),
-          const SizedBox(height: 10),
-          Center(
-            child: TextButton(
-              onPressed: _submitting ? null : _showRegisterHint,
-              child: const Text('还没有账号？去注册'),
-            ),
-          ),
+          if (_registerMode)
+            ..._buildRegisterForm()
+          else
+            ..._buildLoginForm(theme, scheme),
         ],
       ),
     );
+  }
+
+  List<Widget> _buildLoginForm(ThemeData theme, ColorScheme scheme) {
+    return [
+      TextField(
+        key: const Key('auth_email'),
+        controller: _email,
+        keyboardType: TextInputType.emailAddress,
+        autofillHints: const [AutofillHints.email],
+        textInputAction: TextInputAction.next,
+        decoration: const InputDecoration(
+          labelText: '邮箱',
+          hintText: 'you@example.com',
+          prefixIcon: Icon(Icons.mail_outline),
+          border: OutlineInputBorder(),
+        ),
+      ),
+      const SizedBox(height: 14),
+      TextField(
+        key: const Key('auth_password'),
+        controller: _password,
+        obscureText: _obscurePassword,
+        autofillHints: const [AutofillHints.password],
+        textInputAction: TextInputAction.next,
+        decoration: InputDecoration(
+          labelText: '密码',
+          prefixIcon: const Icon(Icons.lock_outline),
+          border: const OutlineInputBorder(),
+          suffixIcon: IconButton(
+            tooltip: _obscurePassword ? '显示密码' : '隐藏密码',
+            icon: Icon(
+              _obscurePassword
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+            ),
+            onPressed: () => setState(
+              () => _obscurePassword = !_obscurePassword,
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(height: 14),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(child: _buildCaptchaBox(scheme, theme)),
+          const SizedBox(width: 8),
+          IconButton.outlined(
+            tooltip: '换一道验证码',
+            onPressed: _captchaLoading ? null : _loadCaptcha,
+            icon: const Icon(Icons.refresh, size: 20),
+          ),
+        ],
+      ),
+      const SizedBox(height: 10),
+      Row(
+        children: [
+          Expanded(
+            child: TextField(
+              key: const Key('auth_captcha'),
+              controller: _captchaInput,
+              keyboardType: TextInputType.number,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _submit(),
+              decoration: const InputDecoration(
+                labelText: '验证码',
+                hintText: '输入计算结果',
+                prefixIcon: Icon(Icons.verified_outlined),
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton(
+            onPressed: _captchaLoading ? null : _autoSolve,
+            child: const Text('自动计算'),
+          ),
+        ],
+      ),
+      const SizedBox(height: 24),
+      FilledButton(
+        key: const Key('auth_submit'),
+        onPressed: _submitting ? null : _submit,
+        style: FilledButton.styleFrom(
+          minimumSize: const Size.fromHeight(48),
+        ),
+        child: _submitting
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2.2),
+              )
+            : const Text('登录'),
+      ),
+      const SizedBox(height: 10),
+      Center(
+        child: TextButton(
+          key: const Key('auth_goto_register'),
+          onPressed: _submitting ? null : () => _switchMode(true),
+          child: const Text('还没有账号？注册'),
+        ),
+      ),
+    ];
+  }
+
+  List<Widget> _buildRegisterForm() {
+    return [
+      TextField(
+        key: const Key('auth_register_nickname'),
+        controller: _nickname,
+        textInputAction: TextInputAction.next,
+        autofillHints: const [AutofillHints.nickname],
+        decoration: InputDecoration(
+          labelText: '昵称',
+          hintText: '2-16 个字符',
+          prefixIcon: const Icon(Icons.person_outline),
+          border: const OutlineInputBorder(),
+          errorText: _nicknameError,
+        ),
+      ),
+      const SizedBox(height: 14),
+      TextField(
+        key: const Key('auth_register_email'),
+        controller: _email,
+        keyboardType: TextInputType.emailAddress,
+        autofillHints: const [AutofillHints.email],
+        textInputAction: TextInputAction.next,
+        decoration: InputDecoration(
+          labelText: '邮箱',
+          hintText: 'you@example.com',
+          prefixIcon: const Icon(Icons.mail_outline),
+          border: const OutlineInputBorder(),
+          errorText: _emailError,
+        ),
+      ),
+      const SizedBox(height: 14),
+      TextField(
+        key: const Key('auth_register_password'),
+        controller: _password,
+        obscureText: _obscurePassword,
+        autofillHints: const [AutofillHints.newPassword],
+        textInputAction: TextInputAction.next,
+        decoration: InputDecoration(
+          labelText: '密码',
+          hintText: '至少 6 位',
+          prefixIcon: const Icon(Icons.lock_outline),
+          border: const OutlineInputBorder(),
+          errorText: _passwordError,
+          suffixIcon: IconButton(
+            tooltip: _obscurePassword ? '显示密码' : '隐藏密码',
+            icon: Icon(
+              _obscurePassword
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+            ),
+            onPressed: () => setState(
+              () => _obscurePassword = !_obscurePassword,
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(height: 14),
+      TextField(
+        key: const Key('auth_register_confirm'),
+        controller: _confirmPassword,
+        obscureText: _obscureConfirm,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => _submitRegister(),
+        decoration: InputDecoration(
+          labelText: '确认密码',
+          prefixIcon: const Icon(Icons.lock_reset_outlined),
+          border: const OutlineInputBorder(),
+          errorText: _confirmError,
+          suffixIcon: IconButton(
+            tooltip: _obscureConfirm ? '显示密码' : '隐藏密码',
+            icon: Icon(
+              _obscureConfirm
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+            ),
+            onPressed: () => setState(
+              () => _obscureConfirm = !_obscureConfirm,
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(height: 24),
+      FilledButton(
+        key: const Key('auth_register_submit'),
+        onPressed: _submitting ? null : _submitRegister,
+        style: FilledButton.styleFrom(
+          minimumSize: const Size.fromHeight(48),
+        ),
+        child: _submitting
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2.2),
+              )
+            : const Text('注册'),
+      ),
+      const SizedBox(height: 10),
+      Center(
+        child: TextButton(
+          key: const Key('auth_goto_login'),
+          onPressed: _submitting ? null : () => _switchMode(false),
+          child: const Text('已有账号？去登录'),
+        ),
+      ),
+    ];
   }
 
   Widget _buildCaptchaBox(ColorScheme scheme, ThemeData theme) {

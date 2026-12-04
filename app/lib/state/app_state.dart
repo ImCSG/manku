@@ -1,8 +1,27 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import '../data/repository.dart';
 import '../domain/library_models.dart';
 import '../storage/library_store.dart';
+
+/// 导入结果：新增多少收藏/历史，跳过多少重复。
+class ImportSummary {
+  final int shelfAdded;
+  final int historyAdded;
+  final int skipped;
+
+  const ImportSummary({
+    required this.shelfAdded,
+    required this.historyAdded,
+    required this.skipped,
+  });
+
+  String get message =>
+      '新增 ${shelfAdded} 条收藏、${historyAdded} 条历史' +
+      (skipped > 0 ? '，跳过 ${skipped} 条重复' : '');
+}
 
 /// 全局状态：书架 / 历史 / 设置。UI 通过 Provider 读取。
 class AppState extends ChangeNotifier {
@@ -93,6 +112,94 @@ class AppState extends ChangeNotifier {
     history = [];
     notifyListeners();
     store.saveHistory(history);
+  }
+
+  /// 导出书架 + 阅读历史上传/备份用的 JSON。
+  String exportLibraryJson() => const JsonEncoder.withIndent(' ').convert({
+        'app': 'manku',
+        'version': 1,
+        'exportedAt': DateTime.now().toIso8601String(),
+        'shelf': shelf.map((e) => e.toJson()).toList(),
+        'history': history.map((e) => e.toJson()).toList(),
+      });
+
+  /// 合并导入：收藏取并集，历史按 comicId 取 updatedAt 更新的一条。
+  ImportSummary importLibraryJson(String text) {
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(text);
+    } on FormatException {
+      throw const FormatException('不是合法的 JSON');
+    }
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('文件格式不正确');
+    }
+    final rawShelf = decoded['shelf'];
+    final rawHistory = decoded['history'];
+    if (rawShelf is! List && rawHistory is! List) {
+      throw const FormatException('文件里没有书架或历史数据');
+    }
+
+    var shelfAdded = 0;
+    var historyAdded = 0;
+    var skipped = 0;
+
+    if (rawShelf is List) {
+      final existing = {for (final e in shelf) e.comicId};
+      final incoming = <ShelfItem>[];
+      for (final raw in rawShelf) {
+        if (raw is! Map<String, dynamic>) {
+          skipped++;
+          continue;
+        }
+        final item = ShelfItem.fromJson(raw);
+        if (item.comicId.isEmpty) {
+          skipped++;
+          continue;
+        }
+        if (existing.contains(item.comicId)) {
+          skipped++;
+          continue;
+        }
+        existing.add(item.comicId);
+        incoming.add(item);
+        shelfAdded++;
+      }
+      shelf = [...incoming, ...shelf];
+    }
+
+    if (rawHistory is List) {
+      final byId = {for (final e in history) e.comicId: e};
+      for (final raw in rawHistory) {
+        if (raw is! Map<String, dynamic>) {
+          skipped++;
+          continue;
+        }
+        final item = ReadingHistory.fromJson(raw);
+        if (item.comicId.isEmpty) {
+          skipped++;
+          continue;
+        }
+        final old = byId[item.comicId];
+        if (old == null || item.updatedAt.isAfter(old.updatedAt)) {
+          if (old == null) historyAdded++;
+          byId[item.comicId] = item;
+        } else {
+          skipped++;
+        }
+      }
+      history = byId.values.toList()
+        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    }
+
+    notifyListeners();
+    store.saveShelf(shelf);
+    store.saveHistory(history);
+    return ImportSummary(
+      shelfAdded: shelfAdded,
+      historyAdded: historyAdded,
+      skipped: skipped,
+    );
   }
 
   void updateSettings(AppSettings s) {

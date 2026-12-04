@@ -37,9 +37,17 @@ class MankuApp extends StatelessWidget {
   }
 }
 
-/// 等 AppState/AuthState 读本地数据完成后进主框架。
-class _Bootstrap extends StatelessWidget {
+/// 等 AppState/AuthState 读本地数据完成后进主框架；
+/// 每次启动都在后台测一次线路，首章阅读直接命中最快线路。
+class _Bootstrap extends StatefulWidget {
   const _Bootstrap();
+
+  @override
+  State<_Bootstrap> createState() => _BootstrapState();
+}
+
+class _BootstrapState extends State<_Bootstrap> {
+  bool _probed = false;
 
   @override
   Widget build(BuildContext context) {
@@ -51,6 +59,12 @@ class _Bootstrap extends StatelessWidget {
       );
     }
     final repository = context.read<ComicRepository>();
+    if (!_probed) {
+      _probed = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        repository.maybeSpeedTest(force: true);
+      });
+    }
     return AppShell(
       home: HomePage(repository: repository),
       discover: DiscoverPage(repository: repository),

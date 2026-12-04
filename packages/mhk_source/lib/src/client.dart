@@ -50,6 +50,15 @@ abstract interface class ManhuakuExtras {
     required String captcha,
   });
 
+  /// POST /register（JSON: nickname/email/password/confirmPwd/emailCode）
+  ///
+  /// 注册成功后站点不会自动登录，[LoginResult.message] 为「注册成功，请登录」。
+  Future<LoginResult> register({
+    required String nickname,
+    required String email,
+    required String password,
+  });
+
   /// 分类页的标签集合（解析 /categories 的 tag 链接）。
   Future<List<CategoryTag>> categoryTags();
 }
@@ -495,6 +504,53 @@ class ManhuakuClient implements ManhuakuApi, ManhuakuExtras {
   }
 
   @override
+  Future<LoginResult> register({
+    required String nickname,
+    required String email,
+    required String password,
+  }) async {
+    final trimmedEmail = email.trim();
+    if (!_emailPattern.hasMatch(trimmedEmail)) {
+      return const LoginResult(success: false, message: '邮箱格式不正确');
+    }
+    if (password.length < 6) {
+      return const LoginResult(success: false, message: '密码至少 6 位');
+    }
+    final uri = Uri.parse('$_baseUrl/register');
+    // 站点未启用邮箱验证码，confirmPwd 直接复制 password。
+    final payload = jsonEncode({
+      'nickname': nickname.trim(),
+      'email': trimmedEmail,
+      'password': password,
+      'confirmPwd': password,
+      'emailCode': '',
+    });
+    http.Response response;
+    try {
+      response = await _http
+          .post(uri, headers: _jsonHeaders, body: payload)
+          .timeout(requestTimeout);
+    } on Exception catch (error) {
+      throw ManhuakuException('注册请求失败: $error');
+    }
+    final bodyText = utf8.decode(response.bodyBytes, allowMalformed: true);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw ManhuakuException(
+        _jsonMessage(bodyText) ?? 'HTTP ${response.statusCode}',
+        statusCode: response.statusCode,
+      );
+    }
+    final result = parseLoginResult(bodyText);
+    if (result.success) {
+      return const LoginResult(success: true, message: '注册成功，请登录');
+    }
+    return LoginResult(
+      success: false,
+      message: result.message == '登录失败' ? '注册失败' : result.message,
+    );
+  }
+
+  @override
   Future<List<CategoryTag>> categoryTags() async =>
       parseCategoryTags(await _getText(Uri.parse('$_baseUrl/categories')));
 
@@ -503,6 +559,10 @@ class ManhuakuClient implements ManhuakuApi, ManhuakuExtras {
         'Accept': 'application/json',
         'Content-Type': 'application/json',
       };
+
+  /// 注册前的本地邮箱格式校验（与服务端提示保持一致）。
+  static final RegExp _emailPattern =
+      RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
 
   /// 分类/更新页与搜索页同构：都是 `a.book` 卡片。
   static List<ComicSummary> parseBookCards(String htmlText) =>
@@ -560,43 +620,10 @@ class ManhuakuClient implements ManhuakuApi, ManhuakuExtras {
       final seen = <String>{};
       for (final card in section.querySelectorAll(_homeCardSelector)) {
         if (_insideInactiveTab(card)) continue;
-        final item = _parseHomeCard(card);
-        if (item == null || !seen.add(item.id)) continue;
-        items.add(item);
-      }
-      // 题材/专题卡里一卡挂着多个作品链接（.home-category-examples 等），
-      // 卡片选择器每卡只取第一个，这里补齐剩余作品，保证区块完整。
-      for (final anchor in section.querySelectorAll('a[href]')) {
-        if (_insideInactiveTab(anchor)) continue;
-        final id = _comicId(anchor.attributes['href']);
-        if (id == null || !seen.add(id)) continue;
-        final title = _cleanText(
-          anchor.attributes['data-title'] ?? anchor.text,
-        );
-        if (title.isEmpty) continue;
-        String cover = '';
-        final img = anchor.querySelector('img[src]');
-        if (img != null) cover = img.attributes['src']?.trim() ?? '';
-        if (cover.isEmpty) {
-          Element? card;
-          Node? node = anchor.parent;
-          while (node != null) {
-            if (node is Element && node.localName == 'article') {
-              card = node;
-              break;
-            }
-            node = node.parent;
-          }
-          if (card != null) {
-            cover = card.querySelector('img[src]')?.attributes['src']?.trim() ?? '';
-          }
+        for (final item in _parseHomeCards(card)) {
+          if (!seen.add(item.id)) continue;
+          items.add(item);
         }
-        items.add(ComicSummary(
-          id: id,
-          title: title,
-          cover: cover,
-          latest: _cleanText(anchor.attributes['data-latest']),
-        ));
       }
       if (items.isEmpty) continue;
       sections.add(HomeSection(
@@ -606,6 +633,25 @@ class ManhuakuClient implements ManhuakuApi, ManhuakuExtras {
       ));
     }
     return sections;
+  }
+
+  /// 一个卡片容器 → 作品列表；题材/专题卡一卡挂多个作品，逐个展开。
+  static List<ComicSummary> _parseHomeCards(Element container) {
+    final isSectionLink = container.classes.contains('home-category-card') ||
+        container.classes.contains('home-topic-card');
+    if (!isSectionLink) {
+      final item = _parseHomeCard(container);
+      return item == null ? const <ComicSummary>[] : [item];
+    }
+    final items = <ComicSummary>[];
+    for (final anchor in container.querySelectorAll('a[href]')) {
+      final id = _comicId(anchor.attributes['href']);
+      if (id == null) continue;
+      final title = _cleanText(anchor.text);
+      if (title.isEmpty) continue;
+      items.add(ComicSummary(id: id, title: title));
+    }
+    return items;
   }
 
   static ComicSummary? _parseHomeCard(Element container) {
@@ -624,11 +670,9 @@ class ManhuakuClient implements ManhuakuApi, ManhuakuExtras {
     }
     if (comicAnchor == null || id == null) return null;
 
-    final isSectionLink = container.classes.contains('home-category-card') ||
-        container.classes.contains('home-topic-card');
-    var title =
-        isSectionLink ? '' : _cleanText(container.querySelector('h3')?.text);
+    var title = _cleanText(container.querySelector('h3')?.text);
     if (title.isEmpty) title = _cleanText(comicAnchor.text);
+    if (title.isEmpty) return null;
 
     var cover =
         container.querySelector('img[src]')?.attributes['src']?.trim() ?? '';
@@ -642,8 +686,7 @@ class ManhuakuClient implements ManhuakuApi, ManhuakuExtras {
       id: id,
       title: title,
       cover: cover,
-      // 分类/专题卡片只展示代表作品，没有「最新章节」信息。
-      latest: isSectionLink ? '' : _latestOf(container),
+      latest: _latestOf(container),
     );
   }
 

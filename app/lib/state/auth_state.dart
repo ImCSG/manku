@@ -67,4 +67,12 @@ class AuthState extends ChangeNotifier {
   }
 
   Future<Captcha> fetchCaptcha() => _api.captcha();
+
+  /// 注册：成功不自动登录，由 UI 提示后切回登录表单。
+  Future<LoginResult> register({
+    required String nickname,
+    required String email,
+    required String password,
+  }) =>
+      _api.register(nickname: nickname, email: email, password: password);
 }

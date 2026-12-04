@@ -346,6 +346,86 @@ void main() {
     });
   });
 
+  group('register', () {
+    test('成功：POST /register 且 body 契约正确', () async {
+      final requests = <http.Request>[];
+      final client = ManhuakuClient(
+        httpClient: MockClient((request) async {
+          requests.add(request);
+          return http.Response('{"success":true}', 200, headers: _utf8Json);
+        }),
+      );
+
+      final result = await client.register(
+        nickname: 'manku',
+        email: 'a@b.com',
+        password: '123456',
+      );
+
+      expect(result.success, isTrue);
+      expect(result.message, '注册成功，请登录');
+      expect(requests.single.method, 'POST');
+      expect(requests.single.url.path, '/register');
+      expect(
+        requests.single.headers['Content-Type'],
+        contains('application/json'),
+      );
+      final body = jsonDecode(requests.single.body) as Map<String, dynamic>;
+      expect(body['nickname'], 'manku');
+      expect(body['email'], 'a@b.com');
+      expect(body['password'], '123456');
+      expect(body['confirmPwd'], '123456');
+      expect(body['emailCode'], '');
+    });
+
+    test('服务端 success=false 时透传 message', () async {
+      final client = ManhuakuClient(
+        httpClient: MockClient((request) async {
+          return http.Response(
+            '{"success":false,"message":"邮箱已被注册"}',
+            200,
+            headers: _utf8Json,
+          );
+        }),
+      );
+
+      final result = await client.register(
+        nickname: 'manku',
+        email: 'a@b.com',
+        password: '123456',
+      );
+      expect(result.success, isFalse);
+      expect(result.message, '邮箱已被注册');
+    });
+
+    test('本地校验邮箱与密码长度，不发请求', () async {
+      var requests = 0;
+      final client = ManhuakuClient(
+        httpClient: MockClient((request) async {
+          requests++;
+          return http.Response('{"success":true}', 200, headers: _utf8Json);
+        }),
+      );
+
+      final badEmail = await client.register(
+        nickname: 'manku',
+        email: 'not-an-email',
+        password: '123456',
+      );
+      expect(badEmail.success, isFalse);
+      expect(badEmail.message, '邮箱格式不正确');
+
+      final shortPassword = await client.register(
+        nickname: 'manku',
+        email: 'a@b.com',
+        password: '123',
+      );
+      expect(shortPassword.success, isFalse);
+      expect(shortPassword.message, '密码至少 6 位');
+      expect(requests, 0);
+    });
+  });
+
   group('parseSetCookieHeader', () {
     test('多段 Set-Cookie 与属性', () {
       expect(
