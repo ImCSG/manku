@@ -12,7 +12,7 @@ class FakeApi implements ManhuakuApi {
   FakeApi({
     this.searchResults = defaultSearchResults,
     this.detail = defaultDetail,
-    this.pages = defaultChapterPages,
+    this.chapterPages = defaultChapterPages,
     this.lines = defaultLines,
     this.searchError,
     this.detailError,
@@ -21,7 +21,7 @@ class FakeApi implements ManhuakuApi {
 
   final List<ComicSummary> searchResults;
   final ComicDetail detail;
-  final ChapterPages pages;
+  final ChapterPages chapterPages;
   final List<SourceLine> lines;
   final Object? searchError;
   final Object? detailError;
@@ -91,7 +91,7 @@ class FakeApi implements ManhuakuApi {
     pagesCalls++;
     final error = pagesError;
     if (error != null) throw error;
-    return pages;
+    return chapterPages;
   }
 
   @override
