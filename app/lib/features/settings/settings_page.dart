@@ -12,7 +12,22 @@ class SettingsPage extends StatefulWidget {
 
   final ComicRepository repository;
 
-  static const String appVersion = '0.7.0';
+  static const String appVersion = '0.7.1';
+
+  Future<void> _refreshRemote() async {
+    final config = await RemoteConfigService().load(useCacheOnFailure: false);
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          config == null
+              ? '远程配置拉取失败，请检查网络'
+              : '远程配置已刷新：${config.enabled ? '服务正常' : '已停服'}',
+        ),
+      ),
+    );
+  }
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -222,6 +237,13 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           const Divider(),
           const _SectionHeader('关于'),
+          ListTile(
+            leading: const Icon(Icons.cloud_outlined),
+            title: const Text('远程配置'),
+            subtitle: Text(RemoteConfigService.lastStatus),
+            trailing: const Icon(Icons.refresh),
+            onTap: _refreshRemote,
+          ),
           ListTile(
             leading: const Icon(Icons.info_outline),
             title: const Text('版本'),

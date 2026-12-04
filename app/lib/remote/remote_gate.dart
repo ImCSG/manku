@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -23,6 +25,8 @@ class _RemoteGateState extends State<RemoteGate> with WidgetsBindingObserver {
   bool _announcementShown = false;
   String? _dismissedId;
   bool _started = false;
+  Timer? _retry;
+  int _retryCount = 0;
 
   @override
   void initState() {
@@ -33,6 +37,7 @@ class _RemoteGateState extends State<RemoteGate> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _retry?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -54,9 +59,14 @@ class _RemoteGateState extends State<RemoteGate> with WidgetsBindingObserver {
 
   Future<void> _refresh() async {
     if (_started) {
-      // 回前台只做静默刷新，失败保留旧配置。
+      // 回前台只做静默刷新，失败保留旧配置；失败时最多再重试 5 次。
       final config = await _service.load();
-      if (!mounted || config == null) return;
+      if (!mounted) return;
+      if (config == null) {
+        _scheduleRetry();
+        return;
+      }
+      _retryCount = 0;
       setState(() => _config = config);
       return;
     }
@@ -64,7 +74,20 @@ class _RemoteGateState extends State<RemoteGate> with WidgetsBindingObserver {
     final config = await _service.load();
     if (!mounted) return;
     setState(() => _config = config);
-    _maybeShowDialogs();
+    if (config == null) {
+      // 首次没拉到（常见于 GitHub raw 握手超时）：20 秒后自动再试。
+      _scheduleRetry();
+    } else {
+      _retryCount = 0;
+      _maybeShowDialogs();
+    }
+  }
+
+  void _scheduleRetry() {
+    if (_retryCount >= 5) return;
+    _retryCount++;
+    _retry?.cancel();
+    _retry = Timer(const Duration(seconds: 20), _refresh);
   }
 
   void _maybeShowDialogs() {

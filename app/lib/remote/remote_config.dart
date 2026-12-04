@@ -123,28 +123,50 @@ class RemoteConfigService {
 
   static const _cacheKey = 'remote.config.v1';
 
+  /// 最近一次拉取结果，设置页会显示，方便排查。
+  static String lastStatus = '尚未拉取';
+
   Future<RemoteConfig?> load({bool useCacheOnFailure = true}) async {
     final prefs = await SharedPreferences.getInstance();
+    final found = <RemoteConfig>[];
     for (final base in endpoints) {
-      try {
-        // 加时间参数绕开 CDN 缓存（GitHub raw 与 jsDelivr 都按 URL 缓存）。
-        final url = '$base?t=${DateTime.now().millisecondsSinceEpoch ~/ 60}';
-        final resp = await _client
-            .get(Uri.parse(url), headers: {'User-Agent': 'Manku/1.0'})
-            .timeout(timeout);
-        if (resp.statusCode != 200) continue;
-        final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
-        if (decoded is! Map<String, dynamic>) continue;
-        final config = RemoteConfig.fromJson(decoded);
-        if (decoded['schema'] != null && decoded['schema'] != 1) {
-          debugPrint('remote config: 未知 schema ${decoded['schema']}');
+      // 每个源最多试 2 次：GitHub raw 在国内偶尔握手超时。
+      for (var attempt = 0; attempt < 2; attempt++) {
+        try {
+          // 加时间参数绕开 CDN 缓存（GitHub raw 与 jsDelivr 都按 URL 缓存）。
+          final url = '$base?t=${DateTime.now().millisecondsSinceEpoch ~/ 60}';
+          final resp = await _client.get(
+            Uri.parse(url),
+            headers: {
+              'User-Agent': 'Manku/1.0',
+              'Cache-Control': 'no-cache',
+            },
+          ).timeout(timeout);
+          if (resp.statusCode != 200) continue;
+          final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+          if (decoded is! Map<String, dynamic>) continue;
+          final config = RemoteConfig.fromJson(decoded);
+          if (decoded['schema'] != null && decoded['schema'] != 1) {
+            debugPrint('remote config: 未知 schema ${decoded['schema']}');
+          }
+          found.add(config);
+          break;
+        } catch (e) {
+          debugPrint('remote config $base 失败($attempt): $e');
         }
-        await prefs.setString(_cacheKey, jsonEncode(config.toJson()));
-        return config;
-      } catch (e) {
-        debugPrint('remote config $base 失败: $e');
       }
     }
+    if (found.isNotEmpty) {
+      // 停服开关最优先：任一源说 disabled，就按停服处理（避免旧 CDN 缓存放行）。
+      final chosen = found.firstWhere(
+        (c) => !c.enabled,
+        orElse: () => found.first,
+      );
+      lastStatus = chosen.enabled ? '正常' : '已停服';
+      await prefs.setString(_cacheKey, jsonEncode(chosen.toJson()));
+      return chosen;
+    }
+    lastStatus = '拉取失败（使用缓存）';
     if (!useCacheOnFailure) return null;
     final cached = prefs.getString(_cacheKey);
     if (cached == null) return null;
