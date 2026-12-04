@@ -20,3 +20,6 @@ app/android/key.properties
 *.log
 /out/
 /apk/
+
+# 签名密钥（不入库）
+keystore/

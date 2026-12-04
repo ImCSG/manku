@@ -61,6 +61,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Setup release signing (keystore from secrets)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_KEYSTORE_BASE64}" ]; then
+            echo "no keystore secret; release falls back to debug signing"
+            exit 0
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/android/app/manku-release.jks
+          cat > app/android/key.properties <<EOF
+          storePassword=${KEYSTORE_PASSWORD}
+          keyPassword=${KEY_PASSWORD}
+          keyAlias=${KEY_ALIAS}
+          storeFile=manku-release.jks
+          EOF
+          echo "release signing configured"
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
@@ -124,7 +145,7 @@ jobs:
           cp build/app/outputs/flutter-apk/app-debug.apk \
              "../dist/manku-debug-${GITHUB_RUN_NUMBER}.apk"
 
-      - name: Build release APK (debug signing for now)
+      - name: Build release APK (release signing when key.properties present)
         working-directory: app
         run: |
           set -o pipefail
