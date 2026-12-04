@@ -24,7 +24,7 @@ comic-app/
 │   ├── lib/state/         # AppState（owner: lead）
 │   ├── lib/storage/       # 书架/历史（owner: lead）
 │   ├── lib/features/      # 页面（owner: ui-dev）
-│   └── test/              # widget 测试（owner: qa-dev）
+│   └── test/              # widget 测试（owner: ui-dev）
 ├── .github/workflows/     # CI（owner: infra-dev）
 └── scripts/               # 构建/抓取脚本（owner: infra-dev）
 ```
@@ -68,6 +68,20 @@ abstract interface class ManhuakuApi {
 - 纯 Dart 包可在本机验证：`cd packages/mhk_source && dart pub get && dart test`（Dart SDK 需先安装）
 - CI：每次 push 自动跑源包测试 + `flutter analyze` + `flutter test` + `flutter build apk --debug`
 - 查看：`gh run list -R bilibilicsg/manku --limit 3`；下载：`gh run download -R bilibilicsg/manku <run-id> -D /root/workspace/apk`
+
+## 已交付（2026-12-04）
+
+- APK（release 通道，模板 debug 签名）：`/sdcard/Download/DSH-Go/manku/manku-0.1.0-release.apk`（51,127,549 B）
+- 对应 CI：run `47314334580`（main `d1615b2`，run 11 内含同代码 + widget 测试全绿：`47319860911`）
+- 本机副本：`/root/workspace/apk/release/manku-release-9.apk`
+- 大 artifact 下载（本机无 curl，`gh run download` 会卡）：`python3 /root/workspace/dl.py <artifact_api_url> out.zip "$(gh auth token)"`；该脚本会手动跟随 302 到 blob 存储并去掉 Authorization 头
+
+已知限制：
+
+1. 目前用 Flutter 模板的 debug 签名，**不可上架/不可正式分发**；后续加 `key.properties` + CI secrets，改 `flutter build appbundle`
+2. release APK 含 arm64-v8a / armeabi-v7a / x86_64 三套 so，体积约 51MB
+3. 源依赖 manhuaku.com.cn 的 HTML 结构，站点改版即失效（改 `packages/mhk_source` 的纯函数与 fixture）
+4. 只抓公开章节正文图，不绕过付费/登录；请注意版权与站点条款，自行评估分发风险
 
 ## 协作约定
 
