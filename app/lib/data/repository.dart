@@ -34,23 +34,35 @@ class ComicRepository {
 
   final Map<String, Uint8List> _imageCache = <String, Uint8List>{};
   final List<String> _cacheOrder = <String>[];
-  static const int _cacheLimit = 16;
+  final Map<String, Future<Uint8List>> _inflight = {};
+  static const int _cacheLimit = 80;
 
-  /// 带内存 LRU 的图片下载（同一页重复进入不再走网络）。
-  Future<Uint8List> fetchImageCached(String url, {int lineId = 0}) async {
-    final key = '$lineId:$url';
-    final hit = _imageCache[key];
-    if (hit != null) return hit;
-    final bytes = await fetchImage(url, lineId: lineId);
-    _imageCache[key] = bytes;
-    _cacheOrder.add(key);
-    while (_cacheOrder.length > _cacheLimit) {
-      _imageCache.remove(_cacheOrder.removeAt(0));
-    }
-    return bytes;
+  /// 同一页在不同线路下路径相同，按路径缓存，切线路也能命中。
+  String _cacheKey(String url) {
+    final i = url.indexOf('/mh/');
+    return i >= 0 ? url.substring(i) : url;
   }
 
-  /// 后台预取相邻页，让翻页几乎瞬开。
+  /// 带内存 LRU + 请求合并的图片下载（同一页重复进入/并发预取都不重复下载）。
+  Future<Uint8List> fetchImageCached(String url, {int lineId = 0}) {
+    final key = _cacheKey(url);
+    final hit = _imageCache[key];
+    if (hit != null) return Future.value(hit);
+    final running = _inflight[key];
+    if (running != null) return running;
+    final future = fetchImage(url, lineId: lineId).then((bytes) {
+      _imageCache[key] = bytes;
+      _cacheOrder.add(key);
+      while (_cacheOrder.length > _cacheLimit) {
+        _imageCache.remove(_cacheOrder.removeAt(0));
+      }
+      return bytes;
+    });
+    _inflight[key] = future;
+    return future.whenComplete(() => _inflight.remove(key));
+  }
+
+  /// 预取相邻页（翻页模式用）。
   Future<void> prefetch(List<String> urls,
       {int lineId = 0, int around = 0, int ahead = 2}) async {
     final from = around + 1;
@@ -62,6 +74,25 @@ class ComicRepository {
         // 预取失败不影响阅读，翻到该页时会重试。
       }
     }
+  }
+
+  /// 后台按并发 3 预取整话：翻到后面基本是秒开，回滑也不会重新下载。
+  Future<void> prefetchChapter(List<String> urls,
+      {int lineId = 0, int concurrency = 3}) async {
+    var next = 0;
+    Future<void> worker() async {
+      while (next < urls.length) {
+        final i = next++;
+        try {
+          await fetchImageCached(urls[i], lineId: lineId);
+        } catch (_) {
+          // 单页失败忽略，真正翻到时会重试。
+        }
+      }
+    }
+
+    final workers = concurrency.clamp(1, 6);
+    await Future.wait(List.generate(workers, (_) => worker()));
   }
 
   Future<List<ComicSummary>> search(String keyword, {int page = 1}) =>

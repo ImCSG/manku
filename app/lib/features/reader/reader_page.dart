@@ -142,9 +142,13 @@ class _ReaderPageState extends State<ReaderPage> {
         _loading = false;
       });
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !_pageController.hasClients) return;
+        if (!mounted || _readingMode == 1 || !_pageController.hasClients) {
+          return;
+        }
         _pageController.jumpToPage(target);
       });
+      // 后台整话预取：并发 3，翻到后面基本秒开，回滑直接命中缓存。
+      widget.repository.prefetchChapter(urls, lineId: _lineId);
       _recordHistory();
     } catch (error) {
       if (!mounted || requestId != _requestId) return;
@@ -380,7 +384,7 @@ class _ReaderPageState extends State<ReaderPage> {
       child: ListView.builder(
         controller: _scrollController,
         itemCount: urls.length,
-        cacheExtent: 1500,
+        cacheExtent: 4000,
         padding: EdgeInsets.zero,
         itemBuilder: (context, index) {
           widget.repository.prefetch(urls, lineId: _lineId, around: index);
