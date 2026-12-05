@@ -267,7 +267,7 @@ class _DetailPageState extends State<DetailPage> {
                   ),
                   trailing: isCurrent
                       ? Text(
-                          '上次读到第 ${history?.page ?? 1} 页',
+                          '上次读到第 ${history!.page} 页',
                           style: TextStyle(
                             fontSize: 11,
                             color: scheme.primary,
@@ -276,7 +276,7 @@ class _DetailPageState extends State<DetailPage> {
                       : null,
                   onTap: () => _openReader(
                     ordered[position],
-                    page: isCurrent ? (history?.page ?? 1) : 1,
+                    page: isCurrent ? history!.page : 1,
                   ),
                 );
               },

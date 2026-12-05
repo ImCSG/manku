@@ -566,7 +566,6 @@ class _MenuTile extends StatelessWidget {
     required this.icon,
     required this.title,
     this.subtitle,
-    this.trailing,
     this.onTap,
     this.enabled = true,
     this.disabledHint,
@@ -575,7 +574,6 @@ class _MenuTile extends StatelessWidget {
   final IconData icon;
   final String title;
   final String? subtitle;
-  final Widget? trailing;
   final VoidCallback? onTap;
   final bool enabled;
   final String? disabledHint;
@@ -647,14 +645,13 @@ class _MenuTile extends StatelessWidget {
                     ],
                   ),
                 ),
-                trailing ??
-                    (disabled || onTap == null
-                        ? const SizedBox.shrink()
-                        : Icon(
-                            Icons.chevron_right,
-                            size: 20,
-                            color: scheme.outline,
-                          )),
+                disabled || onTap == null
+                    ? const SizedBox.shrink()
+                    : Icon(
+                        Icons.chevron_right,
+                        size: 20,
+                        color: scheme.outline,
+                      ),
               ],
             ),
           ),
