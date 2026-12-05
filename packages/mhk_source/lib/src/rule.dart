@@ -50,6 +50,11 @@ class RuleSelectors {
     final value = expression.trim();
     if (value.isEmpty) return const RuleSelectors();
 
+    // 以 `@` 开头的表达式表示「直接在当前元素上取属性」，例如 `@data-src`。
+    if (value.startsWith('@')) {
+      return RuleSelectors(attr: value.substring(1).trim());
+    }
+
     var rest = value;
     String? regex;
     final hash = _suffixIndex(rest, '#');
