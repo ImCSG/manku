@@ -26,6 +26,7 @@ class _RemoteGateState extends State<RemoteGate> with WidgetsBindingObserver {
   String? _dismissedId;
   bool _started = false;
   Timer? _retry;
+  Timer? _blockedTicker;
   int _retryCount = 0;
 
   @override
@@ -38,6 +39,7 @@ class _RemoteGateState extends State<RemoteGate> with WidgetsBindingObserver {
   @override
   void dispose() {
     _retry?.cancel();
+    _blockedTicker?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -68,6 +70,7 @@ class _RemoteGateState extends State<RemoteGate> with WidgetsBindingObserver {
       }
       _retryCount = 0;
       setState(() => _config = config);
+      _syncBlockedTicker();
       return;
     }
     _started = true;
@@ -80,6 +83,28 @@ class _RemoteGateState extends State<RemoteGate> with WidgetsBindingObserver {
     } else {
       _retryCount = 0;
       _maybeShowDialogs();
+      _syncBlockedTicker();
+    }
+  }
+
+  /// 停服期间每 30 秒自动重试并刷新页面；到 pauseUntil 或拿到新配置就会自己恢复。
+  void _syncBlockedTicker() {
+    final blocked = _config?.blocksNow(DateTime.now()) ?? false;
+    if (blocked) {
+      _blockedTicker ??= Timer.periodic(const Duration(seconds: 30), (_) async {
+        if (!mounted) return;
+        final config = await _service.load();
+        if (!mounted) return;
+        setState(() => _config = config ?? _config);
+        if (!(_config?.blocksNow(DateTime.now()) ?? false)) {
+          _blockedTicker?.cancel();
+          _blockedTicker = null;
+          _maybeShowDialogs();
+        }
+      });
+    } else {
+      _blockedTicker?.cancel();
+      _blockedTicker = null;
     }
   }
 
@@ -192,7 +217,7 @@ class _RemoteGateState extends State<RemoteGate> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final config = _config;
-    if (config != null && !config.enabled) {
+    if (config != null && config.blocksNow(DateTime.now())) {
       return _MaintenancePage(
         message: config.message.isEmpty
             ? '服务暂时不可用，请稍后再试。'

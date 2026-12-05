@@ -40,6 +40,7 @@ class RemoteConfig {
     this.changelog = '',
     this.announcement,
     this.revision = 0,
+    this.pauseUntil,
   });
 
   final bool enabled;
@@ -54,6 +55,9 @@ class RemoteConfig {
   /// 每次改配置自增；多源结果按它取最新，避免 CDN 旧缓存生效。
   final int revision;
 
+  /// 停服截止时间（ISO8601）。到点自动恢复，避免「开服开不了」。
+  final String? pauseUntil;
+
   static RemoteConfig fromJson(Map<String, dynamic> json) {
     return RemoteConfig(
       enabled: json['enabled'] != false,
@@ -65,6 +69,7 @@ class RemoteConfig {
       changelog: (json['changelog'] ?? '').toString().trim(),
       announcement: RemoteAnnouncement.fromJson(json['announcement']),
       revision: (json['revision'] as num?)?.toInt() ?? 0,
+      pauseUntil: (json['pauseUntil'] as String?)?.trim(),
     );
   }
 
@@ -77,6 +82,8 @@ class RemoteConfig {
         'apkUrl': apkUrl,
         'changelog': changelog,
         'revision': revision,
+        if (pauseUntil != null && pauseUntil!.isNotEmpty)
+          'pauseUntil': pauseUntil,
         if (announcement != null)
           'announcement': {
             'id': announcement!.id,
@@ -84,6 +91,14 @@ class RemoteConfig {
             'body': announcement!.body,
           },
       };
+
+  /// 当前是否应该拦住用户：停服且没过截止时间。
+  bool blocksNow(DateTime now) {
+    if (enabled) return false;
+    final until = pauseUntil == null ? null : DateTime.tryParse(pauseUntil!);
+    if (until == null) return true;
+    return now.isBefore(until);
+  }
 
   /// 是否需要提示更新（版本号按 x.y.z 数字比较）。
   bool updateAvailable(String currentVersion) {
@@ -120,10 +135,16 @@ class RemoteConfigService {
   final http.Client _client;
   final Duration timeout;
 
-  static const List<String> endpoints = [
-    'https://raw.githubusercontent.com/bilibilicsg/manku-config/main/config.json',
-    'https://fastly.jsdelivr.net/gh/bilibilicsg/manku-config@main/config.json',
-    'https://gh-proxy.com/https://raw.githubusercontent.com/bilibilicsg/manku-config/main/config.json',
+  static const List<(String, Map<String, String>)> endpoints = [
+    (
+      'https://api.github.com/repos/bilibilicsg/manku-config/contents/config.json',
+      {'Accept': 'application/vnd.github.raw'},
+    ),
+    ('https://raw.githubusercontent.com/bilibilicsg/manku-config/main/config.json', {}),
+    (
+      'https://fastly.jsdelivr.net/gh/bilibilicsg/manku-config@main/config.json',
+      {},
+    ),
   ];
 
   static const _cacheKey = 'remote.config.v1';
@@ -133,43 +154,51 @@ class RemoteConfigService {
 
   Future<RemoteConfig?> load({bool useCacheOnFailure = true}) async {
     final prefs = await SharedPreferences.getInstance();
-    final found = <RemoteConfig>[];
-    for (final base in endpoints) {
-      // 每个源最多试 2 次：GitHub raw 在国内偶尔握手超时。
-      for (var attempt = 0; attempt < 2; attempt++) {
-        try {
-          // 加时间参数绕开 CDN 缓存（GitHub raw 与 jsDelivr 都按 URL 缓存）。
-          final url = '$base?t=${DateTime.now().millisecondsSinceEpoch ~/ 60}';
-          final resp = await _client.get(
-            Uri.parse(url),
-            headers: {
-              'User-Agent': 'Manku/1.0',
-              'Cache-Control': 'no-cache',
-            },
-          ).timeout(timeout);
-          if (resp.statusCode != 200) continue;
-          final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
-          if (decoded is! Map<String, dynamic>) continue;
-          final config = RemoteConfig.fromJson(decoded);
-          if (decoded['schema'] != null && decoded['schema'] != 1) {
-            debugPrint('remote config: 未知 schema ${decoded['schema']}');
-          }
-          found.add(config);
-          break;
-        } catch (e) {
-          debugPrint('remote config $base 失败($attempt): $e');
-        }
+    final found = <(String, RemoteConfig)>[];
+
+    // 并发拉所有源：API 源最权威，CDN 源做兜底，最多等 10 秒。
+    Future<(String, RemoteConfig)?> fetch((String, Map<String, String>) e) async {
+      final (base, headers) = e;
+      try {
+        final url = '$base?t=${DateTime.now().millisecondsSinceEpoch ~/ 60}';
+        final resp = await _client.get(
+          Uri.parse(url),
+          headers: {
+            'User-Agent': 'Manku/1.0',
+            'Cache-Control': 'no-cache',
+            ...headers,
+          },
+        ).timeout(timeout);
+        if (resp.statusCode != 200) return null;
+        final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (decoded is! Map<String, dynamic>) return null;
+        return (base, RemoteConfig.fromJson(decoded));
+      } catch (e) {
+        debugPrint('remote config $base 失败: $e');
+        return null;
       }
     }
+
+    final results = await Future.wait(endpoints.map(fetch));
+    for (final r in results) {
+      if (r != null) found.add(r);
+    }
+
     if (found.isNotEmpty) {
-      // 停服开关最优先：任一源说 disabled，就按停服处理（避免旧 CDN 缓存放行）。
+      // revision 最大者胜；同版本停服优先。
       found.sort((a, b) {
-        final byRev = b.revision.compareTo(a.revision);
+        final byRev = b.$2.revision.compareTo(a.$2.revision);
         if (byRev != 0) return byRev;
-        return a.enabled ? 1 : -1; // 同版本时停服优先
+        return a.$2.enabled ? 1 : -1;
       });
-      final chosen = found.first;
-      lastStatus = chosen.enabled ? '正常' : '已停服';
+      final base = found.first.$1;
+      final chosen = found.first.$2;
+      lastStatus = chosen.enabled
+          ? '正常'
+          : chosen.blocksNow(DateTime.now())
+              ? '已停服'
+              : '已过停服时间';
+      debugPrint('remote config: $base rev=${chosen.revision}');
       await prefs.setString(_cacheKey, jsonEncode(chosen.toJson()));
       return chosen;
     }
