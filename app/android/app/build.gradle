@@ -48,6 +48,21 @@ android {
         versionName = flutter.versionName
     }
 
+    // 双版本：full = 漫库（内置源），reader = 漫库阅读器（纯阅读器，PURE_READER=true）
+    flavorDimensions "edition"
+    productFlavors {
+        full {
+            dimension "edition"
+            applicationId "com.bilibilicsg.manku"
+            resValue "string", "app_name", "漫库"
+        }
+        reader {
+            dimension "edition"
+            applicationId "com.bilibilicsg.manku.reader"
+            resValue "string", "app_name", "漫库阅读器"
+        }
+    }
+
     buildTypes {
         release {
             signingConfig = keystorePropertiesFile.exists() ? signingConfigs.release : signingConfigs.debug

@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:mhk_source/mhk_source.dart';
 
 import 'image_disk_cache.dart';
+import 'source_provider.dart';
 
 /// 线路测速结果。
 class LineSpeed {
@@ -22,26 +23,71 @@ class LineSpeed {
   String get label => alive ? '${ms}ms' : '超时';
 }
 
-
-/// 把纯 Dart 源包包装成 App 层仓库：线路选择、图片下载（线路轮换）。
+/// 把数据源包装成 App 层仓库：源选择、线路测速、图片下载（线路轮换/磁盘缓存）。
+///
+/// 所有页面只依赖本类；具体站点通过 [SourceProvider] 注入，纯阅读器版没有源时
+/// 各方法抛 [NoSourceException]，UI 显示「导入源」空态。
 class ComicRepository {
-  ComicRepository({ManhuakuApi? api, http.Client? client, ImageDiskCache? disk})
-      : api = api ?? ManhuakuClient(),
+  ComicRepository({
+    SourceProvider? provider,
+    ManhuakuApi? api,
+    http.Client? client,
+    ImageDiskCache? disk,
+  })  : _provider = provider ?? _ApiProvider(api ?? ManhuakuClient()),
         _client = client ?? http.Client(),
         _disk = disk ?? ImageDiskCache();
 
-  final ManhuakuApi api;
+  final SourceProvider _provider;
   final http.Client _client;
   final ImageDiskCache _disk;
 
-  /// 站点扩展能力（分类/资讯/登录）。实现不完整时抛 StateError。
-  ManhuakuExtras get extras {
-    final a = api;
-    if (a is ManhuakuExtras) return a as ManhuakuExtras;
-    throw StateError('当前 ManhuakuApi 实现不支持 extras');
+  /// 兼容旧代码/测试：直接用 [ManhuakuApi] 时取它。
+  ManhuakuApi get api {
+    final s = source;
+    if (s is _ApiSourceAdapter) return s.api;
+    throw StateError('当前数据源不是内置漫画库');
   }
 
+  /// 站点扩展能力（分类/资讯/登录）；旧接口，新代码请用 [capability]。
+  ManhuakuExtras get extras {
+    final e = capability<ManhuakuExtras>();
+    if (e != null) return e;
+    throw StateError('当前数据源不支持扩展能力');
+  }
+
+  /// 当前激活的数据源；没有源时为 null。
+  ComicSource? get source => _provider.activeSource;
+
+  /// 是否已导入/内置了可用的源。
+  bool get hasSource => source != null;
+
+  /// 当前源是否提供镜像线路（纯阅读器导入的源通常没有）。
+  bool get hasLines => hasSource && _provider.supportsLines;
+
+  /// 取当前源的可选能力，例如 `capability<HomeSource>()`；不支持返回 null。
+  T? capability<T extends Object>() {
+    final s = source;
+    if (s is T) return s as T;
+    return null;
+  }
+
+  ComicSource _requireSource() {
+    final s = source;
+    if (s == null) throw const NoSourceException();
+    return s;
+  }
+
+  /// 请求图片时带的头（UA/Referer 等，由数据源提供）。
+  Map<String, String> get _imageHeaders => {
+        'User-Agent':
+            'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36',
+        ..._provider.imageHeaders,
+      };
+
+  // ---------------------------------------------------------------- 线路
+
   List<SourceLine>? _lines;
+  String? _linesForSource;
 
   int _preferredLineId = 0;
   List<LineSpeed> _lineSpeeds = const [];
@@ -65,12 +111,21 @@ class ComicRepository {
   ];
 
   Future<List<SourceLine>> lines({bool refresh = false}) async {
+    final s = _requireSource();
+    // 换源后缓存作废
+    if (_linesForSource != s.id) {
+      _lines = null;
+      _linesForSource = s.id;
+      _preferredLineId = 0;
+      _lastSpeedTestAt = null;
+    }
     if (_lines != null && !refresh) return _lines!;
     try {
-      final list = await api.sourceLines();
-      _lines = list.isEmpty ? _fallbackLines : list;
+      final list = await s.sourceLines();
+      // 源不提供镜像线路时返回空列表，图片直接用源给的地址。
+      _lines = list;
     } catch (_) {
-      _lines = _fallbackLines;
+      _lines = s is _ApiSourceAdapter ? _fallbackLines : const [];
     }
     return _lines!;
   }
@@ -151,6 +206,7 @@ class ComicRepository {
     bool force = false,
     Duration? ttl,
   }) {
+    if (!hasLines) return Future.value(const []);
     final interval = ttl ?? _speedTestTtl;
     final last = _lastSpeedTestAt;
     if (!force && last != null && DateTime.now().difference(last) < interval) {
@@ -182,11 +238,9 @@ class ComicRepository {
         final sw = Stopwatch()..start();
         try {
           final r = await _client
-              .get(Uri.parse('${_base(line.url)}$path'), headers: {
-            'User-Agent':
-                'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36',
-            'Referer': 'https://www.manhuaku.com.cn/',
-          }).timeout(timeout);
+              .get(Uri.parse('${_base(line.url)}$path'),
+                  headers: _imageHeaders)
+              .timeout(timeout);
           sw.stop();
           if (r.statusCode < 500 && r.bodyBytes.isNotEmpty) {
             alive = true;
@@ -217,17 +271,22 @@ class ComicRepository {
     return _lineSpeeds;
   }
 
-  Future<List<ComicSummary>> search(String keyword, {int page = 1}) =>
-      api.search(keyword, page: page);
+  // ---------------------------------------------------------------- 源接口
 
-  Future<ComicDetail> comic(String comicId) => api.comic(comicId);
+  Future<List<ComicSummary>> search(String keyword, {int page = 1}) =>
+      _requireSource().search(keyword, page: page);
+
+  Future<ComicDetail> comic(String comicId) => _requireSource().comic(comicId);
 
   Future<ChapterPages> pages(String comicId, String chapterId) =>
-      api.pages(comicId, chapterId);
+      _requireSource().pages(comicId, chapterId);
 
   /// 选一条线路拼图片 URL；lineId=0 表示自动（默认线路）。
+  /// 源没有镜像线路时原样返回。
   Future<String> resolveImageUrl(String url, {int lineId = 0}) async {
+    if (!hasLines) return url;
     final ls = await lines();
+    if (ls.isEmpty) return url;
     SourceLine? pick;
     if (lineId != 0) {
       for (final l in ls) {
@@ -246,6 +305,14 @@ class ComicRepository {
   /// 下载图片：先按 lineId，失败后依次尝试其它线路。
   Future<Uint8List> fetchImage(String url, {int lineId = 0}) async {
     final ls = await lines();
+    if (ls.isEmpty) {
+      // 无镜像线路：直接抓源给的地址。
+      final r = await _client
+          .get(Uri.parse(url), headers: _imageHeaders)
+          .timeout(const Duration(seconds: 20));
+      if (r.statusCode == 200 && r.bodyBytes.length > 200) return r.bodyBytes;
+      throw ManhuakuException('图片下载失败: HTTP ${r.statusCode}');
+    }
     final ordered = <SourceLine>[];
     if (lineId == 0 && _preferredLineId != 0) {
       for (final l in ls) {
@@ -261,11 +328,8 @@ class ComicRepository {
     for (final l in ordered) {
       try {
         final r = await _client
-            .get(Uri.parse(l.url.replaceAll(RegExp(r'/$'), '') + path), headers: {
-          'User-Agent':
-              'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36',
-          'Referer': 'https://www.manhuaku.com.cn/',
-        }).timeout(const Duration(seconds: 20));
+            .get(Uri.parse(_base(l.url) + path), headers: _imageHeaders)
+            .timeout(const Duration(seconds: 20));
         if (r.statusCode == 200 && r.bodyBytes.length > 200) {
           return r.bodyBytes;
         }
@@ -283,4 +347,104 @@ class ComicRepository {
     return lineBase.replaceAll(RegExp(r'/$'), '') + u.path +
         (u.hasQuery ? '?${u.query}' : '');
   }
+}
+
+/// 固定返回一个源；用于内置源与测试。
+class _ApiProvider implements SourceProvider {
+  _ApiProvider(ManhuakuApi api) : _source = _ApiSourceAdapter(api);
+
+  final _ApiSourceAdapter _source;
+
+  @override
+  ComicSource? get activeSource => _source;
+
+  @override
+  bool get supportsLines => true;
+
+  @override
+  Map<String, String> get imageHeaders =>
+      {'Referer': 'https://www.manhuaku.com.cn/'};
+}
+
+/// 把旧的 [ManhuakuApi]（漫画库客户端）适配成 [ComicSource]，兼容既有测试。
+class _ApiSourceAdapter
+    implements ComicSource, FilterableSource, HomeSource, AuthSource {
+  _ApiSourceAdapter(this.api);
+
+  final ManhuakuApi api;
+
+  ManhuakuExtras? get _extras => api is ManhuakuExtras ? api as ManhuakuExtras : null;
+
+  @override
+  String get id => 'manhuaku';
+
+  @override
+  String get name => '漫画库';
+
+  @override
+  String get homeUrl => 'https://www.manhuaku.com.cn/';
+
+  @override
+  bool get supportsAuth => _extras != null;
+
+  @override
+  Future<List<ComicSummary>> search(String keyword, {int page = 1}) =>
+      api.search(keyword, page: page);
+
+  @override
+  Future<ComicDetail> comic(String comicId) => api.comic(comicId);
+
+  @override
+  Future<ChapterPages> pages(String comicId, String chapterId) =>
+      api.pages(comicId, chapterId);
+
+  @override
+  Future<List<SourceLine>> sourceLines() => api.sourceLines();
+
+  @override
+  Future<List<ComicSummary>> categories(ComicFilter filter) =>
+      _extras!.categories(filter);
+
+  @override
+  Future<List<ComicSummary>> ranking() => _extras!.ranking();
+
+  @override
+  Future<List<ComicSummary>> updates() => _extras!.updates();
+
+  @override
+  Future<List<CategoryTag>> categoryTags() => _extras!.categoryTags();
+
+  @override
+  Future<List<HomeSection>> homeSections() => _extras!.homeSections();
+
+  @override
+  Future<List<NewsItem>> newsList() => _extras!.newsList();
+
+  @override
+  Future<NewsDetail> newsDetail(String slug) => _extras!.newsDetail(slug);
+
+  @override
+  Future<Captcha> captcha() => _extras!.captcha();
+
+  @override
+  Future<LoginResult> login({
+    required String email,
+    required String password,
+    required String captchaId,
+    required String captcha,
+  }) =>
+      _extras!.login(
+        email: email,
+        password: password,
+        captchaId: captchaId,
+        captcha: captcha,
+      );
+
+  @override
+  Future<LoginResult> register({
+    required String nickname,
+    required String email,
+    required String password,
+  }) =>
+      _extras!.register(nickname: nickname, email: email, password: password);
 }

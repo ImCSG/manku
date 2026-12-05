@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:mhk_source/mhk_source.dart';
 
 /// 把异常转成适合展示给用户的一句话。
 String describeError(Object error) {
+  if (error is NoSourceException) return error.message;
   final raw = error.toString();
   if (raw.contains('SocketException') ||
       raw.contains('Failed host lookup') ||

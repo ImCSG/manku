@@ -42,8 +42,9 @@ class _NewsDetailPageState extends State<NewsDetailPage> {
       _error = null;
     });
     try {
-      final detail =
-          await widget.repository.extras.newsDetail(widget.slug);
+      final home = widget.repository.capability<HomeSource>();
+      if (home == null) throw const NoSourceException('当前源不支持资讯');
+      final detail = await home.newsDetail(widget.slug);
       if (!mounted) return;
       setState(() {
         _detail = detail;

@@ -53,7 +53,7 @@ jobs:
         run: flutter test --reporter expanded
 
   apk:
-    name: apk (debug + release)
+    name: apk (full + reader release)
     needs: test
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -135,37 +135,45 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Build debug APK
+      - name: Build release APKs (full + reader)
         working-directory: app
         run: |
-          set -o pipefail
+          set -euo pipefail
           mkdir -p ../logs ../dist
           flutter pub get
-          flutter build apk --debug --build-number "${GITHUB_RUN_NUMBER}" 2>&1 | tee ../logs/build-debug.log
-          cp build/app/outputs/flutter-apk/app-debug.apk \
-             "../dist/manku-debug-${GITHUB_RUN_NUMBER}.apk"
+          build_flavor() {
+            flavor="$1"
+            extra="${2:-}"
+            echo "==> flutter build apk --release --flavor $flavor $extra"
+            # shellcheck disable=SC2086
+            flutter build apk --release --flavor "$flavor" $extra \
+              --build-number "${GITHUB_RUN_NUMBER}" 2>&1 | tee "../logs/build-$flavor.log"
+            src="build/app/outputs/flutter-apk/app-$flavor-release.apk"
+            if [ ! -f "$src" ]; then
+              echo "!! 未找到 $src，flutter-apk 目录内容："
+              ls -la build/app/outputs/flutter-apk/ || true
+              exit 1
+            fi
+            cp "$src" "../dist/manku-$flavor-${GITHUB_RUN_NUMBER}.apk"
+          }
+          # full = 漫库（内置漫画库源）；reader = 漫库阅读器（不内置源，PURE_READER=true）
+          build_flavor full ""
+          build_flavor reader "--dart-define=PURE_READER=true"
+          ls -lh ../dist
 
-      - name: Build release APK (release signing when key.properties present)
-        working-directory: app
-        run: |
-          set -o pipefail
-          flutter build apk --release --build-number "${GITHUB_RUN_NUMBER}" 2>&1 | tee ../logs/build-release.log
-          cp build/app/outputs/flutter-apk/app-release.apk \
-             "../dist/manku-release-${GITHUB_RUN_NUMBER}.apk"
-
-      - name: Upload debug APK
+      - name: Upload full APK (漫库)
         uses: actions/upload-artifact@v4
         with:
-          name: manku-debug-apk-${{ github.run_number }}
-          path: dist/manku-debug-${{ github.run_number }}.apk
+          name: manku-full-apk-${{ github.run_number }}
+          path: dist/manku-full-${{ github.run_number }}.apk
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload release APK
+      - name: Upload reader APK (漫库阅读器)
         uses: actions/upload-artifact@v4
         with:
-          name: manku-release-apk-${{ github.run_number }}
-          path: dist/manku-release-${{ github.run_number }}.apk
+          name: manku-reader-apk-${{ github.run_number }}
+          path: dist/manku-reader-${{ github.run_number }}.apk
           if-no-files-found: error
           retention-days: 30
 

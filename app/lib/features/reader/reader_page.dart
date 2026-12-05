@@ -9,6 +9,8 @@ import '../../domain/library_models.dart';
 import '../../state/app_state.dart';
 import '../../widgets/error_view.dart';
 import '../../widgets/loading_view.dart';
+import '../sources/no_source_view.dart';
+import '../sources/source_import_page.dart';
 
 
 /// 阅读器：横向翻页 + 双指缩放 + 页码 HUD + 上一话/下一话 + 失败重试/切线路。
@@ -324,6 +326,16 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   Widget _buildContent() {
+    if (!widget.repository.hasSource) {
+      return NoSourceView(
+        onDark: true,
+        title: '数据源已不可用',
+        message: '这部作品的数据源已被删除，导入一个数据源后重试。',
+        onImport: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const SourceImportPage()),
+        ),
+      );
+    }
     if (_loading) {
       return const LoadingView(message: '正在加载图片…', color: Colors.white70);
     }

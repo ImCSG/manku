@@ -13,7 +13,7 @@ class SettingsPage extends StatefulWidget {
 
   final ComicRepository repository;
 
-  static const String appVersion = '0.7.4';
+  static const String appVersion = '0.8.0';
 
 
   @override
@@ -121,15 +121,6 @@ class _SettingsPageState extends State<SettingsPage> {
       ..showSnackBar(const SnackBar(content: Text('图片缓存已清理')));
   }
 
-  void _showAbout() {
-    showAboutDialog(
-      context: context,
-      applicationName: '漫库',
-      applicationVersion: SettingsPage.appVersion,
-      applicationLegalese: '数据源：manhuaku.com.cn\n仅供学习交流，请支持正版。',
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
@@ -140,6 +131,7 @@ class _SettingsPageState extends State<SettingsPage> {
       appBar: AppBar(title: const Text('我的')),
       body: ListView(
         children: [
+          if (widget.repository.hasLines) ...[
           const _SectionHeader('图源线路'),
           FutureBuilder<List<SourceLine>>(
             future: _linesFuture,
@@ -219,6 +211,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
               ),
             ),
+          ],
           const Divider(),
           const _SectionHeader('阅读'),
           ListTile(
@@ -253,17 +246,6 @@ class _SettingsPageState extends State<SettingsPage> {
               SettingsPage.appVersion,
               style: TextStyle(color: scheme.onSurfaceVariant),
             ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.public),
-            title: const Text('数据源'),
-            subtitle: const Text('manhuaku.com.cn'),
-          ),
-          ListTile(
-            leading: const Icon(Icons.favorite_outline),
-            title: const Text('关于漫库'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: _showAbout,
           ),
           const SizedBox(height: 24),
         ],

@@ -17,6 +17,7 @@ import '../../widgets/comic_cover.dart';
 import '../detail/detail_page.dart';
 import 'history_page.dart';
 import '../settings/settings_page.dart';
+import '../sources/source_page.dart';
 
 /// 「我的」页：登录态头部 + 真实阅读历史 + 设置 / 关于。
 ///
@@ -71,19 +72,23 @@ class ProfilePage extends StatelessWidget {
     final history = app.recentHistory;
     final lineId = app.settings.lineId;
     final hasLibrary = app.shelf.isNotEmpty || app.history.isNotEmpty;
+    final source = repository.source;
+    final sourceName = source == null ? '未导入数据源' : source.name;
+    final supportsAuth = repository.capability<AuthSource>() != null;
 
     return Scaffold(
       appBar: AppBar(title: const Text('我的')),
       body: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          SliverToBoxAdapter(
-            child: _ProfileHeader(
-              auth: loggedInAuth,
-              onLogin: onLogin,
-              onLogout: () => _handleLogout(context, loggedInAuth),
+          if (supportsAuth)
+            SliverToBoxAdapter(
+              child: _ProfileHeader(
+                auth: loggedInAuth,
+                onLogin: onLogin,
+                onLogout: () => _handleLogout(context, loggedInAuth),
+              ),
             ),
-          ),
           SliverToBoxAdapter(
             child: AppSectionHeader(
               title: '阅读历史',
@@ -125,10 +130,10 @@ class ProfilePage extends StatelessWidget {
             child: Column(
               children: [
                 _MenuTile(
-                  icon: Icons.settings_outlined,
-                  title: '设置',
-                  subtitle: '图源线路、清空历史、清缓存',
-                  onTap: () => _openSettings(context),
+                  icon: Icons.extension_outlined,
+                  title: '数据源',
+                  subtitle: sourceName,
+                  onTap: () => _openSources(context),
                 ),
                 _MenuTile(
                   icon: Icons.upload_file_outlined,
@@ -147,20 +152,10 @@ class ProfilePage extends StatelessWidget {
                   onTap: () => _importLibrary(context, app),
                 ),
                 _MenuTile(
-                  icon: Icons.info_outline,
-                  title: '版本',
-                  trailing: Text(
-                    SettingsPage.appVersion,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-                _MenuTile(
-                  icon: Icons.favorite_outline,
-                  title: '关于漫库',
-                  onTap: () => _showAbout(context),
+                  icon: Icons.settings_outlined,
+                  title: '设置',
+                  subtitle: '图源线路、清空历史、清缓存',
+                  onTap: () => _openSettings(context),
                 ),
               ],
             ),
@@ -191,6 +186,12 @@ class ProfilePage extends StatelessWidget {
           cover: history.cover,
         ),
       ),
+    );
+  }
+
+  void _openSources(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const SourcePage()),
     );
   }
 
@@ -288,14 +289,6 @@ class ProfilePage extends StatelessWidget {
       ..showSnackBar(const SnackBar(content: Text('已退出登录')));
   }
 
-  void _showAbout(BuildContext context) {
-    showAboutDialog(
-      context: context,
-      applicationName: '漫库',
-      applicationVersion: SettingsPage.appVersion,
-      applicationLegalese: '数据源：manhuaku.com.cn\n仅供学习交流，请支持正版。',
-    );
-  }
 }
 
 /// 顶部登录卡片：已登录显示昵称/邮箱与退出；未登录显示引导。

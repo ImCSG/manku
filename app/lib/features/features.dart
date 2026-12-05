@@ -19,3 +19,6 @@ export 'reader/reader_page.dart';
 export 'search/search_page.dart';
 export 'settings/settings_page.dart';
 export 'shelf/shelf_page.dart';
+export 'sources/no_source_view.dart';
+export 'sources/source_import_page.dart';
+export 'sources/source_page.dart';

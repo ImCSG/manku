@@ -79,7 +79,9 @@ class _CategoriesPageState extends State<CategoriesPage> {
 
   Future<void> _loadTags() async {
     try {
-      final tags = await widget.repository.extras.categoryTags();
+      final source = widget.repository.capability<FilterableSource>();
+      if (source == null) return;
+      final tags = await source.categoryTags();
       if (!mounted) return;
       setState(() => _tags = tags);
     } catch (_) {
@@ -105,8 +107,9 @@ class _CategoriesPageState extends State<CategoriesPage> {
       _hasMore = true;
     });
     try {
-      final result =
-          await widget.repository.extras.categories(_filter(page: 1));
+      final source = widget.repository.capability<FilterableSource>();
+      if (source == null) throw const NoSourceException('当前源不支持分类筛选');
+      final result = await source.categories(_filter(page: 1));
       if (!mounted) return;
       if (requestId != _requestId) return;
       setState(() {
@@ -128,8 +131,9 @@ class _CategoriesPageState extends State<CategoriesPage> {
     final requestId = _requestId;
     setState(() => _loadingMore = true);
     try {
-      final result = await widget.repository.extras
-          .categories(_filter(page: _page + 1));
+      final source = widget.repository.capability<FilterableSource>();
+      if (source == null) throw const NoSourceException('当前源不支持分类筛选');
+      final result = await source.categories(_filter(page: _page + 1));
       if (!mounted) return;
       if (requestId != _requestId) return;
       final seen = _items.map((e) => e.id).toSet();

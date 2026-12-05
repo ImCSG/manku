@@ -1,16 +1,19 @@
 import 'package:flutter/foundation.dart';
 import 'package:mhk_source/mhk_source.dart';
 
+import '../data/source_provider.dart';
 import '../storage/library_store.dart';
 
 /// 站内账号登录态：保存 cookie 与昵称，供「我的」页展示。
-/// 登录走 manhuaku.com.cn 真实接口（邮箱 + 密码 + 算术验证码）。
+///
+/// 登录能力来自当前数据源（[AuthSource]）。纯阅读器版没有源、或导入的 JSON
+/// 源不支持登录时，[supported] 为 false，UI 自动隐藏登录入口。
 class AuthState extends ChangeNotifier {
-  AuthState({required ManhuakuExtras api, required LibraryStore store})
-      : _api = api,
+  AuthState({required SourceProvider provider, required LibraryStore store})
+      : _provider = provider,
         _store = store;
 
-  final ManhuakuExtras _api;
+  final SourceProvider _provider;
   final LibraryStore _store;
 
   bool ready = false;
@@ -18,7 +21,21 @@ class AuthState extends ChangeNotifier {
   String? nickname;
   String? _cookie;
 
+  /// 当前源是否支持登录。
+  bool get supported => _api != null;
+
   bool get isLoggedIn => _cookie != null && _cookie!.isNotEmpty;
+
+  AuthSource? get _api {
+    final s = _provider.activeSource;
+    return s is AuthSource ? s as AuthSource : null;
+  }
+
+  AuthSource get _requireApi {
+    final a = _api;
+    if (a == null) throw StateError('当前数据源不支持登录');
+    return a;
+  }
 
   Future<void> init() async {
     final session = await _store.loadSession();
@@ -37,7 +54,7 @@ class AuthState extends ChangeNotifier {
     required String captchaId,
     required String captcha,
   }) async {
-    final result = await _api.login(
+    final result = await _requireApi.login(
       email: email,
       password: password,
       captchaId: captchaId,
@@ -66,7 +83,7 @@ class AuthState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<Captcha> fetchCaptcha() => _api.captcha();
+  Future<Captcha> fetchCaptcha() => _requireApi.captcha();
 
   /// 注册：成功不自动登录，由 UI 提示后切回登录表单。
   Future<LoginResult> register({
@@ -74,5 +91,5 @@ class AuthState extends ChangeNotifier {
     required String email,
     required String password,
   }) =>
-      _api.register(nickname: nickname, email: email, password: password);
+      _requireApi.register(nickname: nickname, email: email, password: password);
 }

@@ -11,6 +11,7 @@ import '../../widgets/comic_cover.dart';
 import '../../widgets/error_view.dart';
 import '../../widgets/skeleton_box.dart';
 import '../detail/detail_page.dart';
+import '../discover/source_unavailable_view.dart';
 import '../search/search_page.dart';
 
 /// 首页：品牌栏 + 搜索入口 + 今日推荐 + 分类快捷入口 + 最近更新。
@@ -49,6 +50,12 @@ class _HomePageState extends State<HomePage> {
   List<HomeSection> _sections = const [];
   bool _featuredFromSections = false;
 
+  /// 当前源既没有 HomeSource 也没有 FilterableSource：显示引导，不显示错误。
+  bool _unsupported = false;
+
+  /// 有 FilterableSource 但缺 HomeSource：内容区顶部提示一句。
+  bool _noHome = false;
+
   @override
   void initState() {
     super.initState();
@@ -57,39 +64,67 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _load() async {
     if (!mounted) return;
+    final home = widget.repository.capability<HomeSource>();
+    final filterable = widget.repository.capability<FilterableSource>();
+    final supported = home != null || filterable != null;
     setState(() {
-      _loading = _featured.isEmpty && _updates.isEmpty && _sections.isEmpty;
+      _unsupported = !supported;
+      _noHome = home == null;
+      _loading = supported &&
+          _featured.isEmpty &&
+          _updates.isEmpty &&
+          _sections.isEmpty;
       _error = null;
     });
-    try {
-      final extras = widget.repository.extras;
-      final sections = await extras.homeSections();
-      final ranking = await extras.ranking();
-      final updates = await extras.updates();
-      if (!mounted) return;
-      setState(() {
-        _sections = sections;
-        _updates = updates;
-        _featuredFromSections = ranking.isEmpty && sections.isNotEmpty;
-        _featured = ranking.isNotEmpty
-            ? ranking
-            : (sections.isNotEmpty ? sections.first.items : const []);
-        _loading = false;
-      });
-    } catch (error) {
-      if (!mounted) return;
-      final hasData =
-          _featured.isNotEmpty || _updates.isNotEmpty || _sections.isNotEmpty;
-      setState(() {
-        _error = describeError(error);
-        _loading = false;
-      });
-      // 已有内容时刷新失败不整页报错，只轻提示，避免内容被错误态顶掉。
-      if (hasData) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text('刷新失败：$_error')));
+    if (!supported) return;
+
+    Object? lastError;
+    var sections = const <HomeSection>[];
+    if (home != null) {
+      try {
+        sections = await home.homeSections();
+      } catch (error) {
+        lastError = error;
       }
+    }
+    var ranking = const <ComicSummary>[];
+    var updates = const <ComicSummary>[];
+    if (filterable != null) {
+      try {
+        ranking = await filterable.ranking();
+      } catch (error) {
+        lastError = error;
+      }
+      try {
+        updates = await filterable.updates();
+      } catch (error) {
+        lastError = error;
+      }
+    }
+
+    if (!mounted) return;
+    final hasData = sections.isNotEmpty ||
+        ranking.isNotEmpty ||
+        updates.isNotEmpty;
+    setState(() {
+      _sections = sections;
+      _updates = updates;
+      _featuredFromSections = ranking.isEmpty && sections.isNotEmpty;
+      _featured = ranking.isNotEmpty
+          ? ranking
+          : (sections.isNotEmpty ? sections.first.items : const []);
+      _loading = false;
+      _error = !hasData && lastError != null
+          ? describeError(lastError)
+          : null;
+    });
+    // 已有内容时刷新失败只轻提示，避免内容被错误态顶掉。
+    if (hasData && lastError != null) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('刷新失败：${describeError(lastError)}')),
+        );
     }
   }
 
@@ -152,7 +187,20 @@ class _HomePageState extends State<HomePage> {
               SliverToBoxAdapter(
                 child: _SearchEntry(onTap: _openSearch),
               ),
-              if (_loading)
+              if (_unsupported)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 36),
+                    child: SourceUnavailableView(
+                      title: '当前源不支持首页推荐',
+                      message: '当前数据源没有提供首页内容，先搜索想看的漫画吧。',
+                      actionLabel: '去搜索',
+                      onAction: _openSearch,
+                    ),
+                  ),
+                )
+              else if (_loading)
                 ..._buildSkeleton(context)
               else if (_error != null &&
                   _featured.isEmpty &&
@@ -227,6 +275,13 @@ class _HomePageState extends State<HomePage> {
 
   List<Widget> _buildContent(BuildContext context, int lineId) {
     final slivers = <Widget>[];
+    final filterable = widget.repository.capability<FilterableSource>();
+
+    if (_noHome) {
+      slivers.add(SliverToBoxAdapter(
+        child: _HomeCapabilityBanner(onSearch: _openSearch),
+      ));
+    }
 
     if (_featured.isNotEmpty) {
       slivers.add(const SliverToBoxAdapter(
@@ -262,12 +317,14 @@ class _HomePageState extends State<HomePage> {
       ));
     }
 
-    slivers.add(const SliverToBoxAdapter(
-      child: AppSectionHeader(title: '找漫画', subtitle: '按地区与状态快速筛选'),
-    ));
-    slivers.add(SliverToBoxAdapter(
-      child: _CategoryChips(onSelect: _openCategory),
-    ));
+    if (filterable != null) {
+      slivers.add(const SliverToBoxAdapter(
+        child: AppSectionHeader(title: '找漫画', subtitle: '按地区与状态快速筛选'),
+      ));
+      slivers.add(SliverToBoxAdapter(
+        child: _CategoryChips(onSelect: _openCategory),
+      ));
+    }
 
     // 首页分区：推荐之外的分区继续横滑展示（最多两个，避免页面过长）。
     var shownSections = 0;
@@ -571,6 +628,44 @@ class _UpdateTile extends StatelessWidget {
             ),
             Icon(Icons.chevron_right, size: 20, color: scheme.outline),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 缺 HomeSource 但有 FilterableSource 时的轻提示条。
+class _HomeCapabilityBanner extends StatelessWidget {
+  const _HomeCapabilityBanner({required this.onSearch});
+
+  final VoidCallback onSearch;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      child: Material(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+          child: Row(
+            children: [
+              Icon(Icons.info_outline, size: 17, color: scheme.onSurfaceVariant),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '当前源不支持首页推荐，已展示榜单与最近更新',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              TextButton(onPressed: onSearch, child: const Text('搜索')),
+            ],
+          ),
         ),
       ),
     );

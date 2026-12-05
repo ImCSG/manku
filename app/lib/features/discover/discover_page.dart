@@ -10,6 +10,8 @@ import '../detail/detail_page.dart';
 import '../news/news_detail_page.dart';
 import '../news/news_image.dart';
 import '../news/news_list_page.dart';
+import '../search/search_page.dart';
+import 'source_unavailable_view.dart';
 
 /// 发现页：每日推荐 + 分类快捷入口 + 最新资讯。
 class DiscoverPage extends StatefulWidget {
@@ -27,59 +29,59 @@ class _DiscoverPageState extends State<DiscoverPage> {
   List<NewsItem> _news = const [];
   bool _loading = true;
   String? _error;
+  bool _unsupported = false;
   int _requestId = 0;
 
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
+  HomeSource? get _home => widget.repository.capability<HomeSource>();
 
-  /// 数据源未实现 extras 时返回 null，页面展示错误态而不是崩溃。
-  ManhuakuExtras? get _extras {
-    try {
-      return widget.repository.extras;
-    } on StateError {
-      return null;
-    }
-  }
+  FilterableSource? get _filterable =>
+      widget.repository.capability<FilterableSource>();
 
   Future<void> _load({bool refresh = false}) async {
     final requestId = ++_requestId;
+    final home = _home;
+    final filterable = _filterable;
+    final supported = home != null || filterable != null;
     if (!refresh) {
       setState(() {
         _loading = true;
         _error = null;
       });
     }
-    final extras = _extras;
-    if (extras == null) {
+    if (!supported) {
       if (!mounted || requestId != _requestId) return;
       setState(() {
         _loading = false;
-        _error = '当前数据源不支持发现页（缺少 extras 实现）';
+        _unsupported = true;
+        _error = null;
       });
       return;
     }
     Object? lastError;
 
     var sections = const <HomeSection>[];
-    try {
-      sections = await extras.homeSections();
-    } catch (error) {
-      lastError = error;
+    if (home != null) {
+      try {
+        sections = await home.homeSections();
+      } catch (error) {
+        lastError = error;
+      }
     }
     var ranking = const <ComicSummary>[];
-    try {
-      ranking = await extras.ranking();
-    } catch (error) {
-      lastError = error;
+    if (filterable != null) {
+      try {
+        ranking = await filterable.ranking();
+      } catch (error) {
+        lastError = error;
+      }
     }
     var news = const <NewsItem>[];
-    try {
-      news = await extras.newsList();
-    } catch (error) {
-      lastError = error;
+    if (home != null) {
+      try {
+        news = await home.newsList();
+      } catch (error) {
+        lastError = error;
+      }
     }
 
     if (!mounted || requestId != _requestId) return;
@@ -88,6 +90,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
       _ranking = ranking;
       _news = news;
       _loading = false;
+      _unsupported = false;
       _error = sections.isEmpty &&
               ranking.isEmpty &&
               news.isEmpty &&
@@ -141,6 +144,14 @@ class _DiscoverPageState extends State<DiscoverPage> {
     );
   }
 
+  void _openSearch() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SearchPage(repository: widget.repository),
+      ),
+    );
+  }
+
   void _openCategories(int category) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -186,6 +197,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
         children: const [
+          _SkeletonBox(height: 46),
+          SizedBox(height: 20),
           _SkeletonBox(height: 180),
           SizedBox(height: 20),
           _SkeletonBox(height: 84),
@@ -198,6 +211,24 @@ class _DiscoverPageState extends State<DiscoverPage> {
         ],
       );
     }
+
+    final home = _home;
+    final filterable = _filterable;
+    if (_unsupported) {
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: [
+          _SearchEntry(onTap: _openSearch),
+          const SizedBox(height: 72),
+          const SourceUnavailableView(
+            title: '当前源不支持发现页',
+            message: '去「我的 → 数据源」导入一个数据源后再来发现。',
+          ),
+        ],
+      );
+    }
+
     final error = _error;
     if (error != null) {
       return ListView(
@@ -216,47 +247,65 @@ class _DiscoverPageState extends State<DiscoverPage> {
     }
 
     final pick = _dailyPick;
+    final children = <Widget>[
+      _SearchEntry(onTap: _openSearch),
+      const SizedBox(height: 16),
+    ];
+
+    if (home != null) {
+      children.add(const _SectionHeader(title: '每日推荐'));
+      children.add(const SizedBox(height: 10));
+      if (pick == null) {
+        children.add(const Padding(
+          padding: EdgeInsets.symmetric(vertical: 24),
+          child: Text(
+            '暂时没有推荐内容，下拉刷新试试',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13),
+          ),
+        ));
+      } else {
+        children.add(_DailyCard(
+          item: pick,
+          repository: widget.repository,
+          onTap: () => _openDetail(pick),
+        ));
+      }
+      children.add(const SizedBox(height: 24));
+    }
+
+    if (filterable != null) {
+      children.add(const _SectionHeader(title: '分类浏览'));
+      children.add(const SizedBox(height: 10));
+      children.add(_CategoryShortcuts(
+        onOpen: _openCategories,
+        onRanking: _openRanking,
+      ));
+      children.add(const SizedBox(height: 24));
+    }
+
+    if (home != null && _news.isNotEmpty) {
+      children.add(_SectionHeader(
+        title: '最新资讯',
+        action: TextButton(
+          onPressed: _openNewsList,
+          child: const Text('更多'),
+        ),
+      ));
+      children.add(const SizedBox(height: 4));
+      for (final item in _news.take(3)) ...[
+        _NewsPreviewCard(
+          item: item,
+          onTap: () => _openNews(item),
+        ),
+        const SizedBox(height: 10),
+      ];
+    }
+
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      children: [
-        const _SectionHeader(title: '每日推荐'),
-        const SizedBox(height: 10),
-        if (pick == null)
-          const _SkeletonBox(height: 160)
-        else
-          _DailyCard(
-            item: pick,
-            repository: widget.repository,
-            onTap: () => _openDetail(pick),
-          ),
-        const SizedBox(height: 24),
-        const _SectionHeader(title: '分类浏览'),
-        const SizedBox(height: 10),
-        _CategoryShortcuts(
-          onOpen: _openCategories,
-          onRanking: _openRanking,
-        ),
-        const SizedBox(height: 24),
-        _SectionHeader(
-          title: '最新资讯',
-          action: TextButton(
-            onPressed: _openNewsList,
-            child: const Text('更多'),
-          ),
-        ),
-        const SizedBox(height: 4),
-        if (_news.isEmpty)
-          const _SkeletonBox(height: 80)
-        else
-          for (final item in _news.take(3)) ...[
-            _NewsPreviewCard(
-              item: item,
-              onTap: () => _openNews(item),
-            ),
-            const SizedBox(height: 10),
-          ],
-      ],
+      children: children,
     );
   }
 }
@@ -282,6 +331,42 @@ class _SectionHeader extends StatelessWidget {
         ),
         if (action != null) action!,
       ],
+    );
+  }
+}
+
+/// 搜索入口：看起来像输入框，点击进入搜索页。
+class _SearchEntry extends StatelessWidget {
+  const _SearchEntry({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+          child: Row(
+            children: [
+              Icon(Icons.search, size: 20, color: scheme.onSurfaceVariant),
+              const SizedBox(width: 10),
+              Text(
+                '搜索漫画名 / 作者',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -569,8 +654,16 @@ class _RankingPageState extends State<_RankingPage> {
       _loading = true;
       _error = null;
     });
+    final source = widget.repository.capability<FilterableSource>();
+    if (source == null) {
+      setState(() {
+        _items = const [];
+        _loading = false;
+      });
+      return;
+    }
     try {
-      final items = await widget.repository.extras.ranking();
+      final items = await source.ranking();
       if (!mounted) return;
       setState(() {
         _items = items;
@@ -615,6 +708,13 @@ class _RankingPageState extends State<_RankingPage> {
       return ErrorView(title: '榜单加载失败', message: error, onRetry: _load);
     }
     if (_items.isEmpty) {
+      if (widget.repository.capability<FilterableSource>() == null) {
+        return const SourceUnavailableView(
+          title: '当前源不支持榜单',
+          message: '当前数据源没有提供排行榜，换个源或直接搜索吧。',
+          icon: Icons.leaderboard_outlined,
+        );
+      }
       return const EmptyView(
         icon: Icons.leaderboard_outlined,
         title: '榜单暂无内容',

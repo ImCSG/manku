@@ -9,6 +9,8 @@ import '../../widgets/comic_cover.dart';
 import '../../widgets/error_view.dart';
 import '../../widgets/loading_view.dart';
 import '../reader/reader_page.dart';
+import '../sources/no_source_view.dart';
+import '../sources/source_import_page.dart';
 
 /// 作品详情：封面 / 元信息 / 简介 / 收藏 / 章节列表（可切换正倒序）。
 class DetailPage extends StatefulWidget {
@@ -122,6 +124,12 @@ class _DetailPageState extends State<DetailPage> {
     Widget body;
     if (_loading) {
       body = const LoadingView(message: '正在加载详情…');
+    } else if (!widget.repository.hasSource) {
+      body = NoSourceView(
+        onImport: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const SourceImportPage()),
+        ),
+      );
     } else if (_error != null) {
       body = ErrorView(
         title: '详情加载失败',

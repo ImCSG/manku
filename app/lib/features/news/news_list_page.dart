@@ -55,7 +55,9 @@ class _NewsListPageState extends State<NewsListPage> {
   Future<void> _load({bool refresh = false}) async {
     if (!refresh) setState(() => _loading = true);
     try {
-      final items = await widget.repository.extras.newsList();
+      final home = widget.repository.capability<HomeSource>();
+      if (home == null) throw const NoSourceException('当前源不支持资讯');
+      final items = await home.newsList();
       if (!mounted) return;
       setState(() {
         _items = items;

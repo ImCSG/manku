@@ -11,6 +11,8 @@ import '../../widgets/empty_view.dart';
 import '../../widgets/error_view.dart';
 import '../../widgets/loading_view.dart';
 import '../detail/detail_page.dart';
+import '../sources/no_source_view.dart';
+import '../sources/source_import_page.dart';
 
 /// 发现页：防抖搜索 + 上滑加载更多 + 网格结果。
 class SearchPage extends StatefulWidget {
@@ -80,6 +82,7 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Future<void> _search(String keyword) async {
+    if (!widget.repository.hasSource) return;
     final requestId = ++_requestId;
     setState(() {
       _query = keyword;
@@ -134,6 +137,13 @@ class _SearchPageState extends State<SearchPage> {
     }
   }
 
+  Future<void> _openImport() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const SourceImportPage()),
+    );
+    if (mounted) setState(() {});
+  }
+
   void _openDetail(ComicSummary item) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -149,6 +159,12 @@ class _SearchPageState extends State<SearchPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (!widget.repository.hasSource) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('搜索')),
+        body: NoSourceView(onImport: _openImport),
+      );
+    }
     final scheme = Theme.of(context).colorScheme;
     final lineId = context.watch<AppState>().settings.lineId;
     return Scaffold(
