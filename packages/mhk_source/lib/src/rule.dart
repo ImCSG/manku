@@ -15,7 +15,16 @@ library;
 import 'dart:convert';
 
 /// 模板里允许出现的变量名。
-enum RuleVar { key, page, id, chapterId, base, index, latestChapter, href }
+const Set<String> kRuleVariables = {
+  'key',
+  'page',
+  'id',
+  'chapterId',
+  'base',
+  'index',
+  'latestChapter',
+  'href',
+};
 
 /// 一组取值规则（选择器表达式的解析结果）。
 class RuleSelectors {
@@ -468,7 +477,7 @@ class SourceRule {
       if (template == null) return;
       for (final match in _templatePattern.allMatches(template)) {
         final name = match.group(1)!;
-        final known = RuleVar.values.any((variable) => variable.name == name);
+        final known = kRuleVariables.contains(name);
         if (!known) {
           throw SourceRuleException('$field 中的模板变量 {{$name}} 不受支持');
         }
