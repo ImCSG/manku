@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:mhk_source/mhk_source.dart';
+import '../data/source_provider.dart';
 
 /// 把异常转成适合展示给用户的一句话。
 String describeError(Object error) {

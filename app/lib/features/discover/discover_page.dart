@@ -293,13 +293,15 @@ class _DiscoverPageState extends State<DiscoverPage> {
         ),
       ));
       children.add(const SizedBox(height: 4));
-      for (final item in _news.take(3)) ...[
-        _NewsPreviewCard(
-          item: item,
-          onTap: () => _openNews(item),
-        ),
-        const SizedBox(height: 10),
-      ];
+      children.addAll([
+        for (final item in _news.take(3)) ...[
+          _NewsPreviewCard(
+            item: item,
+            onTap: () => _openNews(item),
+          ),
+          const SizedBox(height: 10),
+        ],
+      ]);
     }
 
     return ListView(
