@@ -195,17 +195,29 @@ class _RemoteGateState extends State<RemoteGate> with WidgetsBindingObserver {
   }
 
   Future<void> _showAnnouncement(RemoteAnnouncement a) async {
+    var left = a.minReadSeconds;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(a.title.isEmpty ? '公告' : a.title),
-        content: SingleChildScrollView(child: Text(a.body)),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('知道了'),
-          ),
-        ],
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          // 每秒减 1，倒计时结束前按钮不可点。
+          if (left > 0) {
+            Future<void>.delayed(const Duration(seconds: 1), () {
+              if (ctx.mounted && left > 0) setLocal(() => left--);
+            });
+          }
+          return AlertDialog(
+            title: Text(a.title.isEmpty ? '公告' : a.title),
+            content: SingleChildScrollView(child: Text(a.body)),
+            actions: [
+              FilledButton(
+                onPressed: left > 0 ? null : () => Navigator.of(ctx).pop(true),
+                child: Text(left > 0 ? '请阅读 ${left}s' : '知道了'),
+              ),
+            ],
+          );
+        },
       ),
     );
     if (ok == true) {

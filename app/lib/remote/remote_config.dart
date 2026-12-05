@@ -13,11 +13,15 @@ class RemoteAnnouncement {
     required this.id,
     required this.title,
     required this.body,
+    this.minReadSeconds = 0,
   });
 
   final String id;
   final String title;
   final String body;
+
+  /// 强制阅读秒数：倒计时结束前「知道了」不可点。
+  final int minReadSeconds;
 
   static RemoteAnnouncement? fromJson(Object? json) {
     if (json is! Map) return null;
@@ -25,7 +29,12 @@ class RemoteAnnouncement {
     final title = (json['title'] ?? '').toString().trim();
     final body = (json['body'] ?? '').toString().trim();
     if (id.isEmpty || (title.isEmpty && body.isEmpty)) return null;
-    return RemoteAnnouncement(id: id, title: title, body: body);
+    return RemoteAnnouncement(
+      id: id,
+      title: title,
+      body: body,
+      minReadSeconds: (json['minReadSeconds'] as num?)?.toInt() ?? 0,
+    );
   }
 }
 
@@ -89,6 +98,8 @@ class RemoteConfig {
             'id': announcement!.id,
             'title': announcement!.title,
             'body': announcement!.body,
+            if (announcement!.minReadSeconds > 0)
+              'minReadSeconds': announcement!.minReadSeconds,
           },
       };
 
@@ -202,15 +213,9 @@ class RemoteConfigService {
       await prefs.setString(_cacheKey, jsonEncode(chosen.toJson()));
       return chosen;
     }
-    lastStatus = '拉取失败（使用缓存）';
-    if (!useCacheOnFailure) return null;
-    final cached = prefs.getString(_cacheKey);
-    if (cached == null) return null;
-    try {
-      return RemoteConfig.fromJson(jsonDecode(cached) as Map<String, dynamic>);
-    } catch (_) {
-      return null;
-    }
+    // 失败即放行：宁可暂时不生效，也不能因为配置拉不到把人锁在门外。
+    lastStatus = '离线，已放行';
+    return null;
   }
 
   Future<String?> dismissedAnnouncementId() async {
