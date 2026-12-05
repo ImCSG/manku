@@ -124,6 +124,23 @@ void main() {
     expect(pages.images.last, endsWith('/uuid/3.webp'));
   });
 
+  test('RuleSelectors 支持 @attr 与 @attr#regex 形式', () {
+    final plain = RuleSelectors.parse('@data-src');
+    expect(plain.item, isNull);
+    expect(plain.attr, 'data-src');
+    expect(plain.regex, isNull);
+
+    final withRegex = RuleSelectors.parse("@background-image#url\\('([^']+)'\\)");
+    expect(withRegex.item, isNull);
+    expect(withRegex.attr, 'background-image');
+    expect(withRegex.regex, "url\\('([^']+)'\\)");
+
+    // 普通选择器不受影响：CSS 里的 #id 不会被当成正则后缀。
+    final selector = RuleSelectors.parse('#comicPages');
+    expect(selector.item, '#comicPages');
+    expect(selector.regex, isNull);
+  });
+
   test('缺失规则字段时抛出可读错误', () {
     expect(
       () => SourceRule.parse({

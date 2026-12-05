@@ -50,9 +50,20 @@ class RuleSelectors {
     final value = expression.trim();
     if (value.isEmpty) return const RuleSelectors();
 
-    // 以 `@` 开头的表达式表示「直接在当前元素上取属性」，例如 `@data-src`。
+    // 以 `@` 开头的表达式表示「直接在当前元素上取属性」，例如 `@data-src`
+    // 例：`@background-image#url\\(([^)]+)\\)`（`#regex` 后缀照常生效）。
     if (value.startsWith('@')) {
-      return RuleSelectors(attr: value.substring(1).trim());
+      var rest = value.substring(1);
+      String? pattern;
+      final hashIndex = _regexSuffixIndex(rest);
+      if (hashIndex >= 0) {
+        pattern = rest.substring(hashIndex + 1);
+        rest = rest.substring(0, hashIndex);
+      }
+      return RuleSelectors(
+        attr: rest.trim(),
+        regex: pattern == null || pattern.trim().isEmpty ? null : pattern,
+      );
     }
 
     var rest = value;
@@ -79,6 +90,13 @@ class RuleSelectors {
   }
 
   bool get isEmpty => item == null && attr == null && regex == null && text == null;
+
+  /// 找到 `#regex` 后缀的位置（`@attr` 单独成文时用）。
+  static int _regexSuffixIndex(String value) {
+    final hash = value.indexOf('#');
+    if (hash <= 0) return -1;
+    return hash;
+  }
 
   /// 找到后缀符号的位置：不在开头、前一个字符不是空白/组合符。
   static int _suffixIndex(String value, String marker) {
