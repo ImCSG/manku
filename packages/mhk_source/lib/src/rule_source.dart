@@ -71,9 +71,19 @@ class JsonRuleSource implements ComicSource {
         base: detailUrl,
       );
       final chaptersHtml = await _getText(Uri.parse(chaptersUrl));
-      chapters = parseChapters(chaptersHtml, chaptersRule, pageUrl: chaptersUrl);
+      chapters = parseChapters(
+        chaptersHtml,
+        chaptersRule,
+        pageUrl: chaptersUrl,
+        comicId: comicId,
+      );
     } else {
-      chapters = parseChapters(detailHtml, chaptersRule, pageUrl: detailUrl);
+      chapters = parseChapters(
+        detailHtml,
+        chaptersRule,
+        pageUrl: detailUrl,
+        comicId: comicId,
+      );
     }
 
     return ComicDetail(
@@ -169,13 +179,21 @@ class JsonRuleSource implements ComicSource {
     String htmlText,
     ChaptersRule chapters, {
     required String pageUrl,
+    String? comicId,
   }) {
     final root = _root(htmlText);
-    final item = chapters.item.trim().isEmpty ? 'a[href*=chapter]' : chapters.item;
+    final itemTemplate =
+        chapters.item.trim().isEmpty ? 'a[href*=chapter]' : chapters.item;
+    final item = itemTemplate.contains('{{')
+        ? _substitute(itemTemplate, {'id': comicId ?? ''})
+        : itemTemplate;
     final results = <Chapter>[];
     final seen = <String>{};
     for (final element in root.querySelectorAll(item)) {
-      final vars = _elementVars(element);
+      final vars = {
+        ..._elementVars(element),
+        if (comicId != null) 'id': comicId,
+      };
       final chapterId = _evaluate(element, chapters.id, vars);
       if (chapterId == null || chapterId.trim().isEmpty) continue;
       if (!seen.add(chapterId)) continue;
@@ -326,6 +344,10 @@ class JsonRuleSource implements ComicSource {
   static String? _valueOf(Element element, String? attr) {
     if (attr == null || attr.isEmpty || attr == 'text') {
       return element.text;
+    }
+    // `@background-image` / `@style` 取 style 属性，方便再配 `#url\(...\)` 抽地址。
+    if (attr == 'background-image' || attr == 'background' || attr == 'style') {
+      return element.attributes['style'];
     }
     return element.attributes[attr];
   }
