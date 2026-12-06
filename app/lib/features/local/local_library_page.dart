@@ -134,11 +134,17 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   }
 
   void _open(LocalComic comic) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => LocalReaderPage(store: _store!, comic: comic),
-      ),
-    );
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => LocalReaderPage(
+              store: _store!,
+              comic: comic,
+              initialPage: comic.lastPage,
+            ),
+          ),
+        )
+        .then((_) => _reload());
   }
 
   Future<void> _confirmRemove(LocalComic comic) async {
@@ -167,8 +173,6 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-
     Widget body;
     if (_loading) {
       body = const Center(child: CircularProgressIndicator());

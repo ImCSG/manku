@@ -12,6 +12,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
+import 'package:archive/archive_io.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -64,9 +65,11 @@ class LocalStore {
   // ---- 导入 ----
 
   /// 导入一个 zip / cbz：子目录 = 章节，顶层图片 = 单章或「其他」。
+  ///
+  /// 用 [InputFileStream] 流式解码，避免把整个压缩包读进内存（大包会 OOM）。
   Future<LocalComic> importArchive(String archivePath, {String? title}) async {
-    final bytes = await File(archivePath).readAsBytes();
-    final archive = ZipDecoder().decodeBytes(bytes);
+    final input = InputFileStream(archivePath);
+    final archive = ZipDecoder().decodeBuffer(input);
 
     final entries = <ArchiveFile>[
       for (final f in archive.files)
@@ -212,7 +215,7 @@ class LocalStore {
     final relPages = <String>[];
     for (var i = 0; i < files.length; i++) {
       final data = files[i].content;
-      if (data == null) continue;
+      if (data is! List<int>) continue;
       final outName = '${(i + 1).toString().padLeft(4, '0')}${_ext(files[i].name)}';
       final outPath = p.join(chDir.path, outName);
       await File(outPath).writeAsBytes(data);
