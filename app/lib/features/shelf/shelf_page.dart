@@ -9,6 +9,7 @@ import '../../widgets/app_section_header.dart';
 import '../../widgets/comic_cover.dart';
 import '../../widgets/empty_view.dart';
 import '../detail/detail_page.dart';
+import '../local/local_library_page.dart';
 
 /// 书架：只展示收藏网格（3:4 封面卡片，长按/角标移出）。
 ///
@@ -133,7 +134,21 @@ class ShelfPage extends StatelessWidget {
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Text('书架')),
+      appBar: AppBar(
+        title: const Text('书架'),
+        actions: [
+          TextButton.icon(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const LocalLibraryPage(),
+              ),
+            ),
+            icon: const Icon(Icons.folder_zip_outlined, size: 18),
+            label: const Text('本地'),
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
       body: body,
     );
   }

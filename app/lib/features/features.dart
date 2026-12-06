@@ -11,6 +11,8 @@ export 'detail/detail_page.dart';
 export 'discover/discover_page.dart';
 export 'home/home_shell.dart';
 export 'home/home_page.dart';
+export 'local/local_library_page.dart';
+export 'local/local_reader_page.dart';
 export 'news/news_detail_page.dart';
 export 'news/news_list_page.dart';
 export 'profile/history_page.dart';
