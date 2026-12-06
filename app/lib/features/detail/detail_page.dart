@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:mhk_source/mhk_source.dart';
 import 'package:provider/provider.dart';
 
+import '../../config/build_config.dart';
 import '../../data/repository.dart';
 import '../../domain/library_models.dart';
 import '../../state/app_state.dart';
@@ -113,6 +114,13 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
+  /// 纯阅读器版才允许导入源；漫库完整版内置漫画库源，不暴露自定义入口。
+  void _openSourceImport() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const SourceImportPage()),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -126,9 +134,11 @@ class _DetailPageState extends State<DetailPage> {
       body = const LoadingView(message: '正在加载详情…');
     } else if (!widget.repository.hasSource) {
       body = NoSourceView(
-        onImport: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const SourceImportPage()),
-        ),
+        onImport: kPureReader ? _openSourceImport : null,
+        title: kPureReader ? '还没有数据源' : '数据源不可用',
+        message: kPureReader
+            ? '导入一个 JSON 数据源后，就可以搜索、收藏和阅读了。'
+            : '请检查网络后重试，或稍后再打开。',
       );
     } else if (_error != null) {
       body = ErrorView(

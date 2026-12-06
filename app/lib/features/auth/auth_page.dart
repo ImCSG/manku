@@ -3,6 +3,7 @@ import 'package:mhk_source/mhk_source.dart';
 import 'package:provider/provider.dart';
 
 import '../../state/auth_state.dart';
+import '../../design/design.dart';
 import '../../widgets/error_view.dart';
 
 /// 登录 / 注册页：同一个页面切换两种模式。
@@ -275,11 +276,7 @@ class _AuthPageState extends State<AuthPage> {
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
         children: [
           const SizedBox(height: 8),
-          Icon(
-            Icons.account_circle_outlined,
-            size: 56,
-            color: scheme.primary,
-          ),
+          const Center(child: MankuLogo(size: 64, radius: 16, shadow: true)),
           const SizedBox(height: 8),
           Text(
             _registerMode ? '注册漫库' : '登录漫库',

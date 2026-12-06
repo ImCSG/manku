@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:mhk_source/mhk_source.dart';
 import 'package:provider/provider.dart';
 
+import '../../config/build_config.dart';
 import '../../data/repository.dart';
 import '../../state/app_state.dart';
 import '../../widgets/comic_cover.dart';
@@ -138,6 +139,7 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Future<void> _openImport() async {
+    if (!kPureReader) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const SourceImportPage()),
     );
@@ -162,7 +164,13 @@ class _SearchPageState extends State<SearchPage> {
     if (!widget.repository.hasSource) {
       return Scaffold(
         appBar: AppBar(title: const Text('搜索')),
-        body: NoSourceView(onImport: _openImport),
+        body: NoSourceView(
+          onImport: kPureReader ? _openImport : null,
+          title: kPureReader ? '还没有数据源' : '数据源不可用',
+          message: kPureReader
+              ? '导入一个 JSON 数据源后，就可以搜索、收藏和阅读了。'
+              : '请检查网络后重试，或稍后再搜索。',
+        ),
       );
     }
     final scheme = Theme.of(context).colorScheme;

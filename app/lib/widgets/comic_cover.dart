@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../data/repository.dart';
+import '../design/brand.dart';
 
 const String _ua =
     'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36';
@@ -26,7 +27,7 @@ class ComicCover extends StatefulWidget {
     this.height,
     this.fit = BoxFit.cover,
     this.borderRadius = const BorderRadius.all(Radius.circular(8)),
-    this.placeholderIcon = Icons.menu_book_outlined,
+    this.placeholderIcon,
   });
 
   final String url;
@@ -36,10 +37,33 @@ class ComicCover extends StatefulWidget {
   final double? height;
   final BoxFit fit;
   final BorderRadius borderRadius;
-  final IconData placeholderIcon;
+  final IconData? placeholderIcon;
 
   @override
   State<ComicCover> createState() => _ComicCoverState();
+}
+
+/// 封面占位：默认用品牌图标（弱化显示），调用方指定 icon 时仍用 icon。
+class _PlaceholderBrand extends StatelessWidget {
+  const _PlaceholderBrand({this.icon});
+
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    if (icon != null) {
+      return Icon(icon, size: 28, color: scheme.outline);
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final side = constraints.biggest.shortestSide;
+        final double size =
+            side.isFinite ? side.clamp(20.0, 44.0).toDouble() * 0.8 : 28.0;
+        return MankuLogo(size: size, radius: size * 0.24, faded: true);
+      },
+    );
+  }
 }
 
 class _ComicCoverState extends State<ComicCover> {
@@ -124,11 +148,9 @@ class _ComicCoverState extends State<ComicCover> {
       height: widget.height,
       color: scheme.surfaceContainerHighest,
       alignment: Alignment.center,
-      child: Icon(
-        broken ? Icons.broken_image_outlined : widget.placeholderIcon,
-        size: 28,
-        color: scheme.outline,
-      ),
+      child: broken
+          ? Icon(Icons.broken_image_outlined, size: 28, color: scheme.outline)
+          : _PlaceholderBrand(icon: widget.placeholderIcon),
     );
   }
 }

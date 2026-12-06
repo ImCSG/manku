@@ -78,6 +78,7 @@ class ShelfPage extends StatelessWidget {
     if (shelf.isEmpty) {
       body = EmptyView(
         icon: Icons.collections_bookmark_outlined,
+        brand: true,
         title: '书架空空如也',
         message: '去发现页找几部喜欢的漫画，点「加入书架」就会出现在这里',
         action: onExplore == null

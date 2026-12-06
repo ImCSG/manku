@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:mhk_source/mhk_source.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../config/build_config.dart';
 import '../../data/repository.dart';
 import '../../design/design.dart';
 import '../../domain/library_models.dart';
@@ -16,9 +17,9 @@ import '../../state/auth_state.dart';
 import '../../widgets/app_section_header.dart';
 import '../../widgets/comic_cover.dart';
 import '../detail/detail_page.dart';
+import '../sources/source_page.dart';
 import 'history_page.dart';
 import '../settings/settings_page.dart';
-import '../sources/source_page.dart';
 
 /// 「我的」页：登录态头部 + 真实阅读历史 + 设置 / 关于。
 ///
@@ -73,8 +74,6 @@ class ProfilePage extends StatelessWidget {
     final history = app.recentHistory;
     final lineId = app.settings.lineId;
     final hasLibrary = app.shelf.isNotEmpty || app.history.isNotEmpty;
-    final source = repository.source;
-    final sourceName = source == null ? '未导入数据源' : source.name;
     final supportsAuth = repository.capability<AuthSource>() != null;
 
     return Scaffold(
@@ -130,12 +129,15 @@ class ProfilePage extends StatelessWidget {
           SliverToBoxAdapter(
             child: Column(
               children: [
-                _MenuTile(
-                  icon: Icons.extension_outlined,
-                  title: '数据源',
-                  subtitle: sourceName,
-                  onTap: () => _openSources(context),
-                ),
+                // 只有纯阅读器版需要「数据源」管理（导源/换源/停用）；
+                // 漫库完整版内置漫画库源，不暴露任何自定义入口。
+                if (kPureReader)
+                  _MenuTile(
+                    icon: Icons.extension_outlined,
+                    title: '数据源',
+                    subtitle: repository.source?.name ?? '未导入数据源',
+                    onTap: () => _openSources(context),
+                  ),
                 _MenuTile(
                   icon: Icons.upload_file_outlined,
                   title: '导出书架与历史',
@@ -190,6 +192,7 @@ class ProfilePage extends StatelessWidget {
     );
   }
 
+  /// 只有 [kPureReader] 版本会出现这个入口。
   void _openSources(BuildContext context) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const SourcePage()),
@@ -346,11 +349,7 @@ class _ProfileHeader extends StatelessWidget {
                       color: Colors.white,
                     ),
                   )
-                : const Icon(
-                    Icons.person_outline,
-                    color: Colors.white,
-                    size: 28,
-                  ),
+                : const MankuLogo(size: 34, radius: 9),
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -528,7 +527,7 @@ class _EmptyHistory extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(Icons.history_toggle_off, size: 22, color: scheme.outline),
+          const MankuLogo(size: 26, radius: 7, faded: true),
           const SizedBox(width: 12),
           Expanded(
             child: Text(

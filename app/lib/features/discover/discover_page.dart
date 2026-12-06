@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:mhk_source/mhk_source.dart';
 
+import '../../config/build_config.dart';
 import '../../data/repository.dart';
 import '../../widgets/comic_cover.dart';
 import '../../widgets/empty_view.dart';
@@ -221,9 +222,11 @@ class _DiscoverPageState extends State<DiscoverPage> {
         children: [
           _SearchEntry(onTap: _openSearch),
           const SizedBox(height: 72),
-          const SourceUnavailableView(
-            title: '当前源不支持发现页',
-            message: '去「我的 → 数据源」导入一个数据源后再来发现。',
+          SourceUnavailableView(
+            title: kPureReader ? '还没有数据源' : '发现页暂时不可用',
+            message: kPureReader
+                ? '去「我的 → 数据源」导入一个数据源后再来发现。'
+                : '请检查网络后下拉刷新，或直接搜索想看的漫画。',
           ),
         ],
       );

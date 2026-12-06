@@ -1,20 +1,20 @@
 import 'package:flutter/material.dart';
 
-/// 无数据源时的统一空态：说明一句 + 「导入源」按钮。
+/// 无数据源时的统一空态：说明一句 + 可选「导入源」按钮。
 ///
-/// 纯阅读器版没有内置源，各页面（首页/搜索/书架/详情/阅读器）都用它引导用户
-/// 导入一个 JSON 源；[onDark] 用于黑色背景的阅读器。
+/// 只有纯阅读器版（[kPureReader]）允许用户自己导入 JSON 源；漫库完整版内置
+/// 漫画库源，传 null 即可隐藏按钮，只显示说明。
 class NoSourceView extends StatelessWidget {
   const NoSourceView({
     super.key,
-    required this.onImport,
+    this.onImport,
     this.title = '还没有数据源',
     this.message = '导入一个 JSON 数据源后，就可以搜索、收藏和阅读了。',
     this.onDark = false,
   });
 
-  /// 点击「导入源」，由调用方负责跳转导入页。
-  final VoidCallback onImport;
+  /// 点击「导入源」，由调用方负责跳转导入页；为 null 时不显示按钮。
+  final VoidCallback? onImport;
 
   final String title;
   final String message;
@@ -58,12 +58,14 @@ class NoSourceView extends StatelessWidget {
                 color: bodyColor,
               ),
             ),
-            const SizedBox(height: 22),
-            FilledButton.icon(
-              onPressed: onImport,
-              icon: const Icon(Icons.file_upload_outlined, size: 18),
-              label: const Text('导入源'),
-            ),
+            if (onImport != null) ...[
+              const SizedBox(height: 22),
+              FilledButton.icon(
+                onPressed: onImport,
+                icon: const Icon(Icons.file_upload_outlined, size: 18),
+                label: const Text('导入源'),
+              ),
+            ],
           ],
         ),
       ),

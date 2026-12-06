@@ -5,4 +5,5 @@
 library;
 
 export 'app_theme.dart';
+export 'brand.dart';
 export 'tokens.dart';

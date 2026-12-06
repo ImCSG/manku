@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 
+import 'brand.dart';
 import 'tokens.dart';
 
-/// 漫库品牌主色：暖橙红。
-const Color mankuBrand = Color(0xFFE4572E);
+/// 漫库品牌主色：取自 App 图标的灰蓝。
+const Color mankuBrand = MankuPalette.primary;
 
 /// 暗色下的品牌主色（提亮保证对比度）。
-const Color mankuBrandDark = Color(0xFFFF8A65);
+const Color mankuBrandDark = MankuPalette.primaryDark;
 
 /// 构建 Material 3 主题。浅色 / 暗色共用同一套语义与组件样式。
 ThemeData buildMankuTheme({Brightness brightness = Brightness.light}) {
@@ -16,15 +17,24 @@ ThemeData buildMankuTheme({Brightness brightness = Brightness.light}) {
     brightness: brightness,
   ).copyWith(
     primary: isDark ? mankuBrandDark : mankuBrand,
-    onPrimary: isDark ? const Color(0xFF3F0C00) : Colors.white,
-    primaryContainer: isDark ? const Color(0xFF7C2A16) : const Color(0xFFFFDAD0),
+    onPrimary: isDark ? const Color(0xFF1B2430) : Colors.white,
+    primaryContainer:
+        isDark ? const Color(0xFF354356) : MankuPalette.cream,
     onPrimaryContainer:
-        isDark ? const Color(0xFFFFDAD0) : const Color(0xFF3F0C00),
-    surface: isDark ? const Color(0xFF151210) : const Color(0xFFFBF8F5),
+        isDark ? const Color(0xFFDDE6F0) : const Color(0xFF2C3A4A),
+    secondary: isDark ? const Color(0xFFD5BEAA) : const Color(0xFF8C7460),
+    onSecondary: isDark ? const Color(0xFF2E2318) : Colors.white,
+    secondaryContainer:
+        isDark ? const Color(0xFF4A3D31) : const Color(0xFFF2E3D5),
+    onSecondaryContainer:
+        isDark ? const Color(0xFFF0E0D1) : const Color(0xFF3A2D22),
+    surface: isDark ? MankuPalette.surfaceDark : MankuPalette.surface,
     surfaceContainerLow:
-        isDark ? const Color(0xFF1D1916) : const Color(0xFFFFFFFF),
+        isDark ? const Color(0xFF1A2026) : const Color(0xFFFFFFFF),
     surfaceContainerHighest:
-        isDark ? const Color(0xFF2A2421) : const Color(0xFFF1EAE4),
+        isDark ? const Color(0xFF283038) : const Color(0xFFEDE8E1),
+    outlineVariant:
+        isDark ? const Color(0xFF3D4752) : const Color(0xFFE0DAD2),
   );
 
   final base = isDark

@@ -3,6 +3,7 @@ import 'package:mhk_source/mhk_source.dart';
 import 'package:provider/provider.dart';
 
 import '../../data/repository.dart';
+import '../../config/build_config.dart';
 import '../../design/design.dart';
 import '../../state/app_state.dart';
 import '../../widgets/app_section_header.dart';
@@ -421,41 +422,14 @@ class _BrandHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 10, 8, 6),
       child: Row(
         children: [
-          Container(
-            width: 38,
-            height: 38,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [scheme.primary, scheme.primary.withValues(alpha: 0.72)],
-              ),
-              borderRadius: BorderRadius.circular(12),
-              boxShadow: [
-                BoxShadow(
-                  color: scheme.primary.withValues(alpha: 0.28),
-                  blurRadius: 12,
-                  offset: const Offset(0, 4),
-                ),
-              ],
-            ),
-            child: Text(
-              '漫',
-              style: TextStyle(
-                fontSize: 19,
-                fontWeight: FontWeight.w800,
-                color: scheme.onPrimary,
-              ),
-            ),
-          ),
+          const MankuLogo(size: 38, radius: 12, shadow: true),
           const SizedBox(width: 10),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                '漫库',
+                kAppLabel,
                 style: theme.textTheme.headlineSmall?.copyWith(
                   fontSize: 20,
                   fontWeight: FontWeight.w800,

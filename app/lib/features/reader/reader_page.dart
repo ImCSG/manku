@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:mhk_source/mhk_source.dart';
 import 'package:provider/provider.dart';
 
+import '../../config/build_config.dart';
 import '../../data/repository.dart';
 import '../../domain/library_models.dart';
 import '../../state/app_state.dart';
@@ -329,11 +330,17 @@ class _ReaderPageState extends State<ReaderPage> {
     if (!widget.repository.hasSource) {
       return NoSourceView(
         onDark: true,
-        title: '数据源已不可用',
-        message: '这部作品的数据源已被删除，导入一个数据源后重试。',
-        onImport: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const SourceImportPage()),
-        ),
+        title: kPureReader ? '还没有数据源' : '数据源已不可用',
+        message: kPureReader
+            ? '导入一个 JSON 数据源后，就可以继续阅读了。'
+            : '请检查网络后重试。',
+        onImport: kPureReader
+            ? () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const SourceImportPage(),
+                  ),
+                )
+            : null,
       );
     }
     if (_loading) {

@@ -102,12 +102,23 @@ class SourceState extends ChangeNotifier implements SourceProvider {
   bool hasSourceId(String id) => isBuiltIn(id) || _rules.containsKey(id);
 
   Future<void> init() async {
-    final rules = await _store.loadRules();
-    for (final r in rules) {
-      _rules[r.id] = r;
+    // 完整版不承认用户导入的源（没有入口，历史残留也不生效），只留内置源。
+    if (kPureReader) {
+      final rules = await _store.loadRules();
+      for (final r in rules) {
+        _rules[r.id] = r;
+      }
     }
     _disabled.addAll(await _store.loadDisabledIds());
     _activeId = await _store.loadActiveId();
+
+    // 漫库完整版只有内置源，且不提供任何管理入口：强制启用以避免历史遗留的
+    // 停用记录让 App 卡在「无数据源」状态。
+    if (!kPureReader) {
+      _disabled.clear();
+      _activeId = _builtIns.keys.isEmpty ? null : _builtIns.keys.first;
+      await _persist();
+    }
 
     // 没有激活源或激活源已不可用时，自动挑第一个可用源。
     if (_activeId == null || !_isUsable(_activeId!)) {
@@ -197,6 +208,8 @@ class SourceState extends ChangeNotifier implements SourceProvider {
   }
 
   Future<void> setEnabled(String id, bool enabled) async {
+    // 完整版的内置源不可停用。
+    if (!kPureReader && isBuiltIn(id)) return;
     if (enabled) {
       _disabled.remove(id);
     } else {
