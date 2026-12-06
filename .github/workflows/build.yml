@@ -168,7 +168,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: manku-full-apk-${{ github.run_number }}
-          path: dist/manku-full-${{ github.run_number }}.apk
+          path: dist/manku-full-*.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -176,7 +176,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: manku-reader-apk-${{ github.run_number }}
-          path: dist/manku-reader-${{ github.run_number }}.apk
+          path: dist/manku-reader-*.apk
           if-no-files-found: error
           retention-days: 30
 
