@@ -141,6 +141,9 @@ jobs:
           set -euo pipefail
           mkdir -p ../logs ../dist
           flutter pub get
+          # 资产名带上版本号，Release 里的包名才看得懂（如 manku-reader-0.9.0.apk）
+          VERSION=$(sed -n 's/^version: *\([^+ ]*\).*/\1/p' pubspec.yaml)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           build_flavor() {
             flavor="$1"
             extra="${2:-}"
@@ -154,7 +157,7 @@ jobs:
               ls -la build/app/outputs/flutter-apk/ || true
               exit 1
             fi
-            cp "$src" "../dist/manku-$flavor-${GITHUB_RUN_NUMBER}.apk"
+            cp "$src" "../dist/manku-$flavor-${VERSION}.apk"
           }
           # full = 漫库（内置漫画库源）；reader = 漫库阅读器（不内置源，PURE_READER=true）
           build_flavor full ""
@@ -192,6 +195,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: 漫库 v${{ env.VERSION }}
           files: dist/*.apk
           generate_release_notes: true
           fail_on_unmatched_files: true
