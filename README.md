@@ -92,9 +92,9 @@ CI 会在 push 时运行源包测试、`flutter analyze`、`flutter test`，并�
 
 ## 下载
 
-- 官网（介绍与版本更新）：<https://bilibilicsg.github.io/manku-site/>
+- 官网（介绍与版本更新）：<https://imcsg.github.io/manku-site/>
 - 漫库（内置源）APK：见本仓库 [Releases](../../releases)
-- 漫库阅读器（不内置源，自行导入数据源）：<https://github.com/bilibilicsg/manku-reader>
+- 漫库阅读器（不内置源，自行导入数据源）：<https://github.com/ImCSG/manku-reader>
 
 ## 说明
 
