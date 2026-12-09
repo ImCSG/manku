@@ -10,7 +10,7 @@ import 'state/auth_state.dart';
 import 'state/source_state.dart';
 import 'storage/library_store.dart';
 
-/// App 根组件：主题 / 路由 / 全局状态装配。owner: lead。
+/// App 根组件：主题 / 路由 / 全局状态装配。
 class MankuApp extends StatelessWidget {
   const MankuApp({super.key});
 

@@ -82,7 +82,7 @@ class _AppShellState extends State<AppShell> {
 
 /// 兼容旧入口（过渡用）：app.dart 尚未切到 [AppShell] 时也能正常启动。
 ///
-/// 默认给出一套页面组合，发现 tab 暂用搜索页。lead 在 app.dart 里接入
+/// 默认给出一套页面组合，发现 tab 暂用搜索页。
 /// 发现模块后，可以直接构造 [AppShell] 注入 DiscoveryPage，本类即可删除。
 class HomeShell extends StatelessWidget {
   const HomeShell({super.key, required this.repository, this.initialIndex = 0});
